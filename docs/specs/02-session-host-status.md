@@ -99,6 +99,7 @@ Rule 4 of the plan applies throughout: the Rust host and client must be **wire-c
 
 ### Host: hook endpoint (host.ts)
 
+- HOST-227 **This machine only** (added after 1.0.63). Before anything else, a request is answered `403` with an empty body unless its `Host` is `127.0.0.1`, `localhost` or `[::1]` with the endpoint's port (and so is an absolute target's authority), and it has no `Origin` or one of `http://` and such a host. Hooks, the status line, Claude's MCP client and the credential helper all send `127.0.0.1:<port>` and no `Origin`; a web page in the browser can't: under DNS rebinding its `Host` is its own name, and what it posts carries its `Origin`.
 - HOST-068 **MCP path first.** A request whose path is exactly `/mcp` (any query, any method) goes to the MCP relay before any hook check.
 - HOST-069 **Token sources.** The hook token is taken from an `Authorization` header matching `^Bearer (\S+)$`, otherwise from the `token` query parameter (processes started by an older app).
 - HOST-070 **Constant-time compare.** A token matches only when it has the same byte length as the host's token and compares equal in constant time.
@@ -1008,3 +1009,4 @@ Risks:
 - [x] HOST-224 Resize and kill
 - [x] HOST-225 Quitting
 - [x] HOST-226 Failed turns: StopFailure for every session, and reports to a server's pool
+- [x] HOST-227 This machine only: a foreign Host or Origin gets 403

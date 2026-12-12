@@ -9,6 +9,7 @@ use std::time::Duration;
 use http_body_util::{BodyExt, Full};
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{HeaderMap, HeaderValue};
+use hyper::http::uri::Authority;
 use hyper::{Method, Request, Response, StatusCode};
 use nodus_domain::js::utf16_len;
 use nodus_host_proto::{CREDENTIAL_PATH, MCP_PATH, MCP_SESSION_HEADER, Utf8Decoder};
@@ -68,6 +69,11 @@ fn json_reply(value: &Value) -> Reply {
 }
 
 async fn route(host: &Host, req: Request<Incoming>) -> Reply {
+    // HOST-227: before anything else, so a web page gets nowhere.
+    let port = host.hook_port.load(std::sync::atomic::Ordering::SeqCst);
+    if !from_this_machine(req.uri().authority().map(Authority::as_str), req.headers(), port) {
+        return empty(StatusCode::FORBIDDEN);
+    }
     let path = normalize_path(req.uri().path());
     let query = req.uri().query().map(parse_query).unwrap_or_default();
     // HOST-068: the board tools' path goes first, whatever the method or query.
@@ -302,6 +308,28 @@ fn unanswered(request: &Value) -> Value {
     }
 }
 
+/// The names this machine's programs reach the endpoint by.
+const LOOPBACK: [&str; 3] = ["127.0.0.1", "localhost", "[::1]"];
+
+/// HOST-227: whether a request is one this machine's programs make (hooks,
+/// the status line, the board tools, the credential helper, all sent to
+/// `127.0.0.1:<port>`) rather than a web page's in the browser. Its Host,
+/// and an absolute target's authority, must be a loopback name with the
+/// endpoint's port: a page that rebinds its own name to 127.0.0.1 still
+/// sends that name. And it has no Origin, or the endpoint's own: what a
+/// page posts carries the page's.
+fn from_this_machine(authority: Option<&str>, headers: &HeaderMap, port: u64) -> bool {
+    let own = |text: &str| {
+        LOOPBACK
+            .iter()
+            .any(|name| text.eq_ignore_ascii_case(&format!("{name}:{port}")))
+    };
+    if !own(&header_text(headers, "host")) || authority.is_some_and(|a| !own(a)) {
+        return false;
+    }
+    !headers.contains_key("origin") || header_text(headers, "origin").strip_prefix("http://").is_some_and(own)
+}
+
 /// A header as Node reads it: Latin-1, and repeated ones joined by `, `.
 fn header_text(headers: &HeaderMap, name: &str) -> String {
     headers
@@ -449,6 +477,48 @@ mod tests {
         assert_eq!(bearer(&headers("Bearer abc 123")), None);
         assert_eq!(bearer(&headers("Bearer ")), None);
         assert_eq!(bearer(&HeaderMap::new()), None);
+    }
+
+    #[test]
+    fn host_227_takes_requests_sent_to_its_own_loopback_address_only() {
+        let headers = |pairs: &[(&'static str, &'static str)]| {
+            let mut map = HeaderMap::new();
+            for (name, value) in pairs {
+                map.append(*name, HeaderValue::from_static(value));
+            }
+            map
+        };
+        let ok = |pairs: &[(&'static str, &'static str)]| from_this_machine(None, &headers(pairs), 52100);
+        // What hooks, the status line and Claude's MCP client send.
+        assert!(ok(&[("host", "127.0.0.1:52100")]));
+        assert!(ok(&[("host", "localhost:52100")]));
+        assert!(ok(&[("host", "LOCALHOST:52100")]));
+        assert!(ok(&[("host", "[::1]:52100")]));
+        assert!(ok(&[("host", "127.0.0.1:52100"), ("origin", "http://127.0.0.1:52100")]));
+        // Another name, even one that resolves here, or another port, or none.
+        assert!(!ok(&[("host", "attacker.example:52100")]));
+        assert!(!ok(&[("host", "127.0.0.1.nip.io:52100")]));
+        assert!(!ok(&[("host", "127.0.0.1:52101")]));
+        assert!(!ok(&[("host", "127.0.0.1")]));
+        assert!(!ok(&[("host", "127.0.0.1:52100"), ("host", "attacker.example")]));
+        assert!(!ok(&[]));
+        // A web page's Origin, a sandboxed or file page's, or two.
+        assert!(!ok(&[
+            ("host", "127.0.0.1:52100"),
+            ("origin", "https://attacker.example")
+        ]));
+        assert!(!ok(&[("host", "127.0.0.1:52100"), ("origin", "http://localhost:3000")]));
+        assert!(!ok(&[("host", "127.0.0.1:52100"), ("origin", "null")]));
+        assert!(!ok(&[("host", "127.0.0.1:52100"), ("origin", "")]));
+        assert!(!ok(&[
+            ("host", "127.0.0.1:52100"),
+            ("origin", "http://127.0.0.1:52100"),
+            ("origin", "https://attacker.example")
+        ]));
+        // An absolute target names the endpoint too.
+        let own = headers(&[("host", "127.0.0.1:52100")]);
+        assert!(from_this_machine(Some("127.0.0.1:52100"), &own, 52100));
+        assert!(!from_this_machine(Some("attacker.example:52100"), &own, 52100));
     }
 
     #[test]

@@ -130,7 +130,7 @@ struct Answer {
 
 async fn post_hook(port: u16, token: &str, query: &str, body: &str) -> Answer {
     let request = format!(
-        "POST /hook?{query} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nAuthorization: Bearer {token}\r\n\
+        "POST /hook?{query} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nAuthorization: Bearer {token}\r\n\
          Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     );

@@ -1199,11 +1199,9 @@ impl DocEditor {
         }
     }
 
-    /// The link's url whose words are at byte `at`, if any.
+    /// The link's url whose words are at byte `at`, if any it may open.
     fn link_under(&self, at: usize) -> Option<String> {
-        let lines = md_lines(&self.text);
-        let line = &lines[line_index(&lines, at)];
-        link_at(line.text(&self.text), at - line.range.start)
+        link_to_open(&self.text, at)
     }
 
     // ---- drawing -----------------------------------------------------------------------------
@@ -1906,6 +1904,15 @@ impl DocEditor {
     }
 }
 
+/// DOC-041, DOC-140: the url of the link whose words are at byte `at` of a
+/// doc's `text`, for ⌘-click to open: a web or mail link only, since any
+/// other scheme could start an app.
+fn link_to_open(text: &str, at: usize) -> Option<String> {
+    let lines = md_lines(text);
+    let line = &lines[line_index(&lines, at)];
+    link_at(line.text(text), at - line.range.start).filter(|url| nodus_platform::shell::is_web_or_mail_link(url))
+}
+
 /// The editor as tests drive it: text, a selection, and the edits keys make.
 #[cfg(test)]
 mod tests {
@@ -1922,6 +1929,21 @@ mod tests {
         assert_eq!(keep_place("abcdef", "ab", 5), 2);
         // Never inside a character.
         assert_eq!(keep_place("aaaa", "aé", 2), 1);
+    }
+
+    #[test]
+    fn doc_140_cmd_click_opens_web_and_mail_links_only() {
+        let text = "# Links\n\
+                    See [the site](https://example.com/a) or [write](mailto:a@example.com).\n\
+                    Run [the calculator](file:///System/Applications/Calculator.app) or [code](vscode://file/etc/hosts).\n\
+                    Plain words.";
+        let on = |words: &str| text.find(words).unwrap() + 1;
+        assert_eq!(link_to_open(text, on("the site")), Some("https://example.com/a".into()));
+        assert_eq!(link_to_open(text, on("write")), Some("mailto:a@example.com".into()));
+        // Links to apps aren't opened: the click is a click in the text.
+        assert_eq!(link_to_open(text, on("the calculator")), None);
+        assert_eq!(link_to_open(text, on("code")), None);
+        assert_eq!(link_to_open(text, on("Plain")), None);
     }
 
     #[test]

@@ -324,6 +324,20 @@ struct Page {
     zoom: f32,
 }
 
+/// VIEW-183: what a page can only do just after the user clicked or pressed
+/// something in it (VIEW-051), opening a link and sending answers, refused
+/// when it wasn't, so a page's own script can't do either by itself.
+fn unactivated(method: &str, activated: bool) -> Option<&'static str> {
+    if activated {
+        return None;
+    }
+    match method {
+        "openUrl" => Some("A view can only open a link within a few seconds of the user clicking something in it"),
+        "submit" => Some("A view can only send answers within a few seconds of the user clicking something in it"),
+        _ => None,
+    }
+}
+
 /// VIEW-049…052: what the board answers itself, and what goes to the core.
 fn answer(
     nodus: &nodus_core::Nodus,
@@ -335,6 +349,9 @@ fn answer(
     cx: &mut App,
 ) -> Task<Result<Value, String>> {
     let activated = page.activated;
+    if let Some(refusal) = unactivated(method, activated) {
+        return Task::ready(Err(refusal.into()));
+    }
     let a = if args.is_object() { args.clone() } else { json!({}) };
     match method {
         // VIEW-169: the ticket handed to the board as the user drags it.
@@ -700,6 +717,35 @@ mod tests {
                 args: json!({ "name": "builds" })
             })
         );
+    }
+
+    #[test]
+    fn view_183_a_page_opens_links_and_sends_answers_only_just_after_a_click_in_it() {
+        // A script that calls them by itself, on load or on a timer.
+        assert_eq!(
+            unactivated("openUrl", false),
+            Some("A view can only open a link within a few seconds of the user clicking something in it")
+        );
+        assert_eq!(
+            unactivated("submit", false),
+            Some("A view can only send answers within a few seconds of the user clicking something in it")
+        );
+        // Just after the user clicked or pressed something in the page, they
+        // go on to the core, which opens the link or sends the answers.
+        assert_eq!(unactivated("openUrl", true), None);
+        assert_eq!(unactivated("submit", true), None);
+        // The rest need no click; startSession checks its own (VIEW-050).
+        for method in [
+            "notes",
+            "setState",
+            "run",
+            "ask",
+            "openSession",
+            "startSession",
+            "tickets",
+        ] {
+            assert_eq!(unactivated(method, false), None, "{method}");
+        }
     }
 
     #[test]

@@ -375,7 +375,7 @@ async fn host_081_refuses_an_mcp_body_over_a_mebibyte() {
     let token = welcome["hookToken"].as_str().unwrap();
     let body = format!("\"{}\"", "x".repeat(1024 * 1024));
     let request = format!(
-        "POST /mcp HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {token}\r\nX-Nodus-Session: s1\r\nContent-Length: {}\r\n\r\n{body}",
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nX-Nodus-Session: s1\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     );
     let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
@@ -402,7 +402,7 @@ async fn host_087_with_no_app_the_board_tools_hear_at_once() {
     let token = welcome["hookToken"].as_str().unwrap();
     let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call"}"#;
     let request = format!(
-        "POST /mcp HTTP/1.1\r\nHost: x\r\nConnection: close\r\nAuthorization: Bearer {token}\r\nX-Nodus-Session: s1\r\nContent-Length: {}\r\n\r\n{body}",
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nAuthorization: Bearer {token}\r\nX-Nodus-Session: s1\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     );
     let started = Instant::now();
@@ -443,7 +443,7 @@ async fn host_090_a_board_tools_request_that_fails_is_logged_and_answered_500() 
     let token = welcome["hookToken"].as_str().unwrap();
     // A body cut short: the connection ends before the length it promised.
     let request = format!(
-        "POST /mcp HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {token}\r\nX-Nodus-Session: s1\r\nContent-Length: 100\r\n\r\n{{\"jsonrpc\""
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nX-Nodus-Session: s1\r\nContent-Length: 100\r\n\r\n{{\"jsonrpc\""
     );
     let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     stream.write_all(request.as_bytes()).await.unwrap();
@@ -496,5 +496,74 @@ async fn host_043_a_connection_that_breaks_is_let_go_quietly() {
         "{logged:?}"
     );
     b.send(json!({"type": "shutdown"})).await;
+    assert_eq!(host.exit_code().await, 0);
+}
+
+/// The status line of what the endpoint answered a raw request.
+async fn status_of(port: u16, request: &str) -> String {
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut answer = Vec::new();
+    let _ = tokio::time::timeout(TIMEOUT, stream.read_to_end(&mut answer)).await;
+    let answer = String::from_utf8_lossy(&answer).into_owned();
+    answer.lines().next().unwrap_or_default().to_owned()
+}
+
+#[tokio::test]
+async fn host_227_refuses_a_web_pages_host_or_origin_and_serves_its_own_programs() {
+    let host = TestHost::start().await;
+    let (mut a, welcome) = Conn::app(&host.socket).await;
+    a.send(spawn_msg(1, "s1", "/bin/sleep", &["30"])).await;
+    a.recv_event().await;
+    let port = u16::try_from(welcome["hookPort"].as_u64().unwrap()).unwrap();
+    let token = welcome["hookToken"].as_str().unwrap();
+    let hook = |event: &str, headers: &str| {
+        format!(
+            "POST /hook?evt={event}&sid=s1 HTTP/1.1\r\n{headers}Connection: close\r\nAuthorization: Bearer {token}\r\n\
+             Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}"
+        )
+    };
+    let mcp = |headers: &str| {
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+        format!(
+            "POST /mcp HTTP/1.1\r\n{headers}Connection: close\r\nAuthorization: Bearer {token}\r\nX-Nodus-Session: s1\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+    };
+    // A page whose own name now points at 127.0.0.1 (DNS rebinding), and a
+    // page that posts to 127.0.0.1 itself: even with the token, neither gets in.
+    for headers in [
+        format!("Host: attacker.example:{port}\r\n"),
+        format!("Host: 127.0.0.1:{port}\r\nOrigin: https://attacker.example\r\n"),
+        format!("Host: 127.0.0.1:{port}\r\nOrigin: null\r\n"),
+    ] {
+        assert_eq!(
+            status_of(port, &hook("Notification", &headers)).await,
+            "HTTP/1.1 403 Forbidden"
+        );
+        assert_eq!(status_of(port, &mcp(&headers)).await, "HTTP/1.1 403 Forbidden");
+    }
+    // What hooks, the status line and Claude's MCP client send gets through:
+    // the app hears this hook, and no other before it.
+    let own = format!("Host: 127.0.0.1:{port}\r\n");
+    assert_eq!(status_of(port, &hook("Stop", &own)).await, "HTTP/1.1 204 No Content");
+    assert_eq!(
+        a.recv_event().await.unwrap(),
+        json!({"type": "hook", "sessionId": "s1", "event": "Stop", "payload": {}})
+    );
+    // And an MCP request goes on to the app, which is asked for it.
+    let request = mcp(&own);
+    let asking = tokio::spawn(async move { status_of(port, &request).await });
+    let relayed = a.recv_event().await.unwrap();
+    assert_eq!(
+        (relayed["type"].as_str(), relayed["sessionId"].as_str()),
+        (Some("mcp"), Some("s1")),
+        "{relayed}"
+    );
+    a.send(json!({"type": "mcp-reply", "id": relayed["id"], "reply": {"jsonrpc": "2.0", "id": 1, "result": {"tools": []}}}))
+        .await;
+    assert_eq!(asking.await.unwrap(), "HTTP/1.1 200 OK");
+    a.send(json!({"type": "shutdown"})).await;
     assert_eq!(host.exit_code().await, 0);
 }

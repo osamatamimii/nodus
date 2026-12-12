@@ -31,6 +31,18 @@ pub fn open_external(url: &str) -> bool {
     }
 }
 
+/// Whether a link in something the user reads, such as a doc, may be handed
+/// to [`open_external`]: only an `http:`, `https:` or `mailto:` one. Any
+/// other scheme could start an app (a `file:` URL to one, an app's own
+/// scheme), so it isn't opened (DOC-140).
+pub fn is_web_or_mail_link(url: &str) -> bool {
+    url.split_once(':').is_some_and(|(scheme, _)| {
+        ["http", "https", "mailto"]
+            .iter()
+            .any(|allowed| scheme.eq_ignore_ascii_case(allowed))
+    })
+}
+
 /// `shell.showItemInFolder(path)`: a Finder or Explorer window on the folder
 /// that holds `path`, with it selected (PLAT-076). Nothing comes back.
 pub fn show_item_in_folder(path: &Path) {
@@ -131,6 +143,40 @@ mod windows {
         };
         if !selected {
             shell_open(&dir.to_string_lossy());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn doc_140_opens_web_and_mail_links_only() {
+        for url in [
+            "https://example.com/x",
+            "http://localhost:3000",
+            "HTTPS://example.com",
+            "mailto:someone@example.com",
+            "MailTo:someone@example.com",
+        ] {
+            assert!(is_web_or_mail_link(url), "{url}");
+        }
+        for url in [
+            "file:///Applications/Calculator.app",
+            "file:///System/Applications/Utilities/Terminal.app",
+            "x-apple.systempreferences:com.apple.preference.security",
+            "vscode://file/etc/passwd",
+            "ms-settings:privacy",
+            "javascript:alert(1)",
+            "smb://server/share",
+            " https://example.com",
+            "https//example.com",
+            "./notes.md",
+            "example.com",
+            "",
+        ] {
+            assert!(!is_web_or_mail_link(url), "{url}");
         }
     }
 }
