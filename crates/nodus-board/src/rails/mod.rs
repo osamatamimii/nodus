@@ -1,14 +1,14 @@
 //! Rails (spec 23): work queues on the board that run tickets. A ticket is
 //! the work; by default each gets a fresh Claude session of its own, in a
 //! worktree of its own, that ends with a pull request and a short report
-//! on the ticket. A rail draws its tickets as a small dependency diagram,
+//! on the ticket. A rail draws its tickets in stations on a raised panel,
 //! runs each once what it needs is done, as many at a time as its pace
 //! allows, and sends finished ones along its arrows: to the next rail, to a
 //! session, or onto a sticky note.
 //!
-//! The modules here are pure: [`order`] says what runs when, [`diagram`]
-//! where each ticket is drawn ([`stations`] where it will be, once the
-//! rail's panel draws stations), [`outputs`] what a finished ticket does,
+//! The modules here are pure: [`order`] says what runs when, [`stations`]
+//! where each ticket is drawn ([`list`] how the phone reads a rail),
+//! [`outputs`] what a finished ticket does,
 //! [`text`] and [`brain`] what sessions are told. The [`Board`] methods
 //! below keep rails and tickets as the window and the core change them,
 //! [`loose`]'s a ticket made on the board and run where it is, and
@@ -20,8 +20,8 @@ pub mod brain;
 pub mod checks;
 mod create_rail;
 mod create_ticket;
-pub mod diagram;
 pub mod held;
+pub mod list;
 pub mod loose;
 pub mod order;
 pub mod outputs;
@@ -106,7 +106,7 @@ pub fn rail_rects(board: &BoardState) -> Vec<(&BoardRail, Rect)> {
     rails.sort_by(|a, b| a.created_at.total_cmp(&b.created_at));
     rails
         .into_iter()
-        .map(|r| (r, diagram::drawn_rect(r, &tickets)))
+        .map(|r| (r, stations::drawn_rect(r, &tickets)))
         .collect()
 }
 
@@ -828,7 +828,7 @@ impl Board {
             let Some(rail) = board.rails.get(rail_id).cloned() else {
                 return Err(BoardError::Invalid(RAIL_GONE.into()));
             };
-            let moved: Vec<String> = diagram::places(&rail, &Tickets::new(board.tickets.values()))
+            let moved: Vec<String> = stations::places(&rail, &Tickets::new(board.tickets.values()))
                 .into_iter()
                 .map(|t| t.id.clone())
                 .collect();

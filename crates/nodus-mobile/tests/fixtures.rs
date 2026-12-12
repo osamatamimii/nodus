@@ -215,9 +215,12 @@ fn board(project: &Project, cards: Vec<SessionCard>) -> BoardSnapshot {
     }
 }
 
-/// A rail, made `days` before now, with its box in a row under the cards.
+/// A rail, made `days` before now, with its box in a row under the cards:
+/// 286 wide, as rails were made before 1.0.60 (RAIL-002), so its stations
+/// stack (RAIL-205).
 fn rail(id: &str, name: &str, at: usize, pace: u32, days: f64) -> BoardRail {
     let mut rail = BoardRail::new(id, name, at as f64 * 320.0, 520.0, DAY - days * 24.0 * HOUR * MINUTE);
+    rail.w = 286.0;
     rail.pace = pace;
     rail
 }

@@ -18,7 +18,7 @@ use nodus_store::BoardState;
 use super::order::{Tickets, WAITING_FOR_YOU, own_session, takes_a_place};
 use super::outputs::rails_after;
 use super::text::{self, Checkout, TryFailure};
-use super::{Retry, diagram};
+use super::{Retry, loose, stations};
 use crate::board::Board;
 use crate::geometry::{GAP, Point, card_size, dock_rect, find_spot_beside};
 use crate::notes::obstacles;
@@ -48,7 +48,7 @@ pub(super) fn ticket_start(
         .map(|rail| rails_after(board, &rail.id).iter().map(|r| r.name.as_str()).collect())
         .unwrap_or_default();
     let prompt = text::first_prompt(&ticket, rail.as_ref(), earlier.as_deref(), &needs, &after, checkout);
-    let at = match (&rail, diagram::loose_rect(&ticket)) {
+    let at = match (&rail, loose::chip_rect(&ticket)) {
         (Some(rail), _) => beside_rail(board, rail),
         (None, chip) => beside(board, chip?),
     };
@@ -59,7 +59,7 @@ pub(super) fn ticket_start(
 /// clear of the rest (RAIL-060, RAIL-068, RAIL-121).
 pub(super) fn beside_rail(board: &BoardState, rail: &BoardRail) -> Point {
     let tickets = Tickets::new(board.tickets.values());
-    beside(board, diagram::drawn_rect(rail, &tickets))
+    beside(board, stations::drawn_rect(rail, &tickets))
 }
 
 /// Where a new session goes beside `anchor`: the nearest free spot for a

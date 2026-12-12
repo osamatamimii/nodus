@@ -20,7 +20,7 @@ use super::tools::{rail_json, rail_named, rails_of};
 use super::{PACE_RANGE, SIZE, put_rail, rail_obstacles, rail_rects, room_for_a_rail};
 use crate::board::Board;
 use crate::frames::{At, grow_frame, slot_in_frame, tool_at};
-use crate::geometry::{Point, dock_rect, find_free_spot};
+use crate::geometry::{Point, Size, dock_rect, find_free_spot};
 use crate::shapes::{MAX_LINKS, new_id, place_beside_session, save_links};
 
 const AFTER: &str = "after must be a list of the rails its arrows lead to, each a rail’s name from list_rails or {\"rail\": …, \"transfer\": \"move\" or \"copy\"}";
@@ -225,10 +225,20 @@ fn create(board: &mut BoardState, self_id: &str, args: &Value, now: f64) -> Resu
         return Err("This board holds as many links as it can, so the rail can’t have arrows; leave after out".into());
     }
     let dock = dock_rect(board.archive);
+    // RAIL-002: one made with checks that run is room for Checking too.
+    let made_with = BoardRail {
+        processor,
+        checks: checks.clone(),
+        ..BoardRail::new("", "", 0.0, 0.0, 0.0)
+    };
+    let size = Size {
+        w: super::stations::ideal_width(&made_with, &Tickets::new([])),
+        ..SIZE
+    };
     let mut grows = None;
     let spot = match at {
         // Beside the caller's card, clear of what New › Rail keeps clear of.
-        None => place_beside_session(board, self_id, SIZE, &rail_obstacles(board)),
+        None => place_beside_session(board, self_id, size, &rail_obstacles(board)),
         // RAIL-012: the nearest free spot to it, as New rail here does.
         Some(At::Point(p)) => find_free_spot(
             Point {
@@ -237,11 +247,11 @@ fn create(board: &mut BoardState, self_id: &str, args: &Value, now: f64) -> Resu
             },
             &rail_obstacles(board),
             Some(dock),
-            SIZE,
+            size,
         ),
         Some(At::Frame(id)) => {
             // FRAME-024: the first free slot inside it, which it grows to hold.
-            let (spot, grown) = slot_in_frame(board, &id, SIZE, "a rail")?;
+            let (spot, grown) = slot_in_frame(board, &id, size, "a rail")?;
             grows = grown.map(|grown| (id, grown));
             spot
         }
@@ -262,6 +272,7 @@ fn create(board: &mut BoardState, self_id: &str, args: &Value, now: f64) -> Resu
     rail.processor = processor;
     rail.pace = pace;
     rail.checks = checks;
+    rail.w = size.w;
     let rail = rail.clone();
     let links: Vec<BoardLink> = after
         .iter()

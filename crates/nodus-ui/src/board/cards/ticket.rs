@@ -1,7 +1,8 @@
-//! A ticket on a rail (spec 23): its chip in the diagram, with the stub,
-//! status mark and perforated edge (RAIL-044…RAIL-046), a checking one's
-//! ring and checks bar (28 CHECK-108, CHECK-109), the place a ticket that
-//! moved on leaves (RAIL-048), the chip folding to its ID pill and back
+//! A ticket on a rail (spec 23): its chip in its station, with the stub,
+//! status mark and perforated edge (RAIL-044…RAIL-046), a waiting one's
+//! `after` tag (RAIL-198), a checking one's ring and checks bar (28
+//! CHECK-108, CHECK-109), its bead in the Finished row once it's done or
+//! moved on (RAIL-204, RAIL-048), the chip folding to its ID pill and back
 //! (RAIL-110), and what its card says when the pointer rests on it
 //! (TICKET-020, CHECK-111). Lengths are board units ([`fu`]) inside a rail,
 //! and screen pixels on the card, which floats over the board.
@@ -15,7 +16,7 @@ use gpui::{
 };
 use lyon::tessellation::StrokeOptions;
 use nodus_board::rails::checks;
-use nodus_board::rails::diagram::{CHIP_H, CHIP_W, PLACE_H, PLACE_W};
+use nodus_board::rails::loose;
 use nodus_board::rails::order::Tickets;
 use nodus_domain::{BoardTicket, CheckState, CreatedBy, SessionStatus, TicketSourceKind, TicketStatus};
 
@@ -29,18 +30,31 @@ use crate::components::status_dot::breathe_at;
 use crate::theme::fonts;
 use crate::theme::tokens::Tokens;
 
-/// RAIL-044: the stub, and where the perforation runs down it.
+/// RAIL-044: the stub, and how far the perforation down it stays from the
+/// chip's top and bottom.
 pub const STUB_W: f32 = 44.0;
-const PERF_FROM: f32 = 6.0;
-const PERF_TO: f32 = 38.0;
-/// RAIL-110: the ID pill a chip folds down to, which its place is (RAIL-048).
-pub const PILL_W: f32 = PLACE_W as f32;
-pub const PILL_H: f32 = PLACE_H as f32;
-/// RAIL-044: the title's room: 8 in from the perforation and the right edge.
-const TITLE_W: f32 = CHIP_W as f32 - STUB_W - 16.0;
-/// RAIL-044: its font size, and how many lines it may take.
+const PERF_INSET: f32 = 6.0;
+/// RAIL-110: the ID pill a chip folds down to as it leaves (RAIL-111).
+pub const PILL_W: f32 = 40.0;
+pub const PILL_H: f32 = 20.0;
+/// TICKET-031: a loose ticket's chip, and one in a view's tray (VIEW-168).
+const LOOSE: (f32, f32) = (loose::CHIP_W as f32, loose::CHIP_H as f32);
+/// RAIL-044: the title's font size, and how many lines it may take: one
+/// over an `after` tag (RAIL-198).
 const TITLE_SIZE: f32 = 12.0;
 const TITLE_LINES: usize = 2;
+/// RAIL-198: the `after` tag's size, and its dots'.
+const TAG_SIZE: f32 = 11.0;
+const TAG_DOT: f32 = 6.0;
+/// RAIL-200: a working chip's body, top to bottom: the title's two lines,
+/// then room for the live step and the PR line (a later ticket draws them).
+const WORKING_BODY: f32 = 32.0 + 4.0 + 14.0 + 2.0 + 14.0;
+
+/// RAIL-044: the title's room in a chip `w` wide: 8 in from the
+/// perforation and the right edge.
+fn title_w(w: f32) -> f32 {
+    w - STUB_W - 16.0
+}
 
 /// How wide a text is drawn in the UI font, `size` units big: in board
 /// units, the same at any zoom.
@@ -160,25 +174,27 @@ pub fn title_lines(title: &str, width: f64, lines: usize, measure: &dyn Fn(&str)
 
 thread_local! {
     /// Titles as they were laid out, so a chip isn't measured every frame.
-    static TITLES: std::cell::RefCell<std::collections::HashMap<String, Vec<String>>> =
+    static TITLES: std::cell::RefCell<std::collections::HashMap<(String, u32, usize), Vec<String>>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
-/// RAIL-044: a chip's title lines, measured once.
-fn chip_title(title: &str, window: &Window) -> Vec<String> {
-    if let Some(lines) = TITLES.with(|t| t.borrow().get(title).cloned()) {
-        return lines;
+/// RAIL-044: a chip's title lines, `width` wide in at most `lines`,
+/// measured once.
+fn chip_title(title: &str, width: f32, lines: usize, window: &Window) -> Vec<String> {
+    let key = (title.to_owned(), width.to_bits(), lines);
+    if let Some(cut) = TITLES.with(|t| t.borrow().get(&key).cloned()) {
+        return cut;
     }
     let measure = measurer(window, TITLE_SIZE, FontWeight::MEDIUM, false);
-    let lines = title_lines(title, f64::from(TITLE_W), TITLE_LINES, &measure);
+    let cut = title_lines(title, f64::from(width), lines, &measure);
     TITLES.with(|t| {
         let mut t = t.borrow_mut();
         if t.len() > 4000 {
             t.clear();
         }
-        t.insert(title.to_owned(), lines.clone());
+        t.insert(key, cut.clone());
     });
-    lines
+    cut
 }
 
 /// How long ago, as the card says it (TICKET-020): `just now`, `5m ago`,
@@ -363,10 +379,16 @@ pub fn segment_color(state: CheckState, breath: f32, t: &Tokens) -> Rgba {
     }
 }
 
-/// CHECK-109: the checks bar along a checking chip's bottom, a segment a
-/// check of its run, while it's checked and while it needs the user after
-/// a run that didn't pass.
-fn checks_bar(ticket: &BoardTicket, t: &Tokens, window: &mut Window, cx: &mut App) -> Option<Div> {
+/// CHECK-109: the checks bar along the bottom of a checking chip `cw`×`ch`,
+/// a segment a check of its run, while it's checked and while it needs the
+/// user after a run that didn't pass.
+fn checks_bar(
+    ticket: &BoardTicket,
+    (cw, ch): (f32, f32),
+    t: &Tokens,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Div> {
     if !checks::shows_bar(ticket) {
         return None;
     }
@@ -383,13 +405,13 @@ fn checks_bar(ticket: &BoardTicket, t: &Tokens, window: &mut Window, cx: &mut Ap
         1.0
     };
     let n = states.len() as f32;
-    let width = CHIP_W as f32 - 2.0 * BAR_IN;
+    let width = cw - 2.0 * BAR_IN;
     let each = (width - BAR_GAP * (n - 1.0)) / n;
     Some(
         div()
             .absolute()
             .left(fu(BAR_IN))
-            .top(fu(CHIP_H as f32 - BAR_ABOVE - BAR_H))
+            .top(fu(ch - BAR_ABOVE - BAR_H))
             .w(fu(width))
             .h(fu(BAR_H))
             .flex()
@@ -408,7 +430,7 @@ fn checks_bar(ticket: &BoardTicket, t: &Tokens, window: &mut Window, cx: &mut Ap
 /// How a chip is drawn this frame.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ChipLook {
-    /// RAIL-046: waiting for needs not met yet: 45%.
+    /// RAIL-046: waiting for needs not met yet: 55%.
     pub faded: bool,
     /// RAIL-048: 0…1 through the accent ring after a place was clicked.
     pub ring: Option<f32>,
@@ -421,16 +443,112 @@ pub struct ChipLook {
     pub loose: bool,
     /// TICKET-031: a loose one selected, ringed in `accent`.
     pub selected: bool,
+    /// RAIL-043, RAIL-200: its size in its station, 180 wide; None for a
+    /// loose one's 124×44 (TICKET-031) or one in a view's tray.
+    pub size: Option<(f32, f32)>,
 }
 
-/// RAIL-044: a ticket's chip, 124×44, at the top-left of its slot.
+/// RAIL-198: one of a waiting ticket's unmet needs, as its `after` tag
+/// says it: its ID and its status, whose colour its dot takes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Need {
+    pub label: String,
+    pub status: TicketStatus,
+}
+
+/// RAIL-044: a ticket's chip, at the top-left of its slot.
 pub fn chip(ticket: &BoardTicket, look: ChipLook, z: f32, t: &Tokens, window: &mut Window, cx: &mut App) -> Div {
+    rail_chip(ticket, look, &[], z, t, window, cx)
+}
+
+/// RAIL-198: a dot of an `after` tag, still, in its need's status colour.
+fn need_color(status: TicketStatus, t: &Tokens) -> Rgba {
+    match status {
+        TicketStatus::Waiting => t.text_tertiary,
+        TicketStatus::Working | TicketStatus::Checking => t.status_working,
+        TicketStatus::NeedsYou => t.status_waiting,
+        TicketStatus::Done => t.status_done,
+    }
+}
+
+/// RAIL-198: a waiting chip's `after ● T-43 ● T-42` tag, `width` wide:
+/// as many of its needs as fit, then `…`.
+fn after_tag(after: &[Need], width: f32, t: &Tokens, window: &Window) -> Div {
+    let measure = measurer(window, TAG_SIZE, FontWeight::NORMAL, true);
+    let ellipsis = measure("…") as f32;
+    let mut used = measure("after") as f32;
+    let mut shown = 0;
+    for (i, need) in after.iter().enumerate() {
+        let each = 5.0 + TAG_DOT + 3.0 + measure(&need.label) as f32;
+        let room = if i + 1 == after.len() {
+            width
+        } else {
+            width - 5.0 - ellipsis
+        };
+        if used + each > room {
+            break;
+        }
+        used += each;
+        shown += 1;
+    }
+    div()
+        .flex()
+        .items_center()
+        .h(fu(14.))
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_size(fu(TAG_SIZE))
+        .line_height(fu(14.))
+        .font_weight(FontWeight::NORMAL)
+        .font_features(fonts::tabular())
+        .text_color(t.text_tertiary)
+        .child("after")
+        .children(after.iter().take(shown).map(|need| {
+            div()
+                .flex()
+                .items_center()
+                .ml(fu(5.))
+                .gap(fu(3.))
+                .child(
+                    div()
+                        .flex_none()
+                        .size(fu(TAG_DOT))
+                        .rounded_full()
+                        .bg(need_color(need.status, t)),
+                )
+                .child(need.label.clone())
+        }))
+        .when(shown < after.len(), |d| d.child(div().ml(fu(5.)).child("…")))
+}
+
+/// RAIL-044, RAIL-198, RAIL-200: a ticket's chip on its rail: a waiting
+/// one with unmet needs has its title on one line over its `after` tag;
+/// a working one (84 tall) has its title at the top of its body, leaving
+/// room under it for its live step and PR line.
+pub fn rail_chip(
+    ticket: &BoardTicket,
+    look: ChipLook,
+    after: &[Need],
+    z: f32,
+    t: &Tokens,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
     let e = look.fold.clamp(0.0, 1.0);
     let lerp = |a: f32, b: f32| a + (b - a) * e;
-    let (cw, ch) = (CHIP_W as f32, CHIP_H as f32);
+    let (cw, ch) = look.size.unwrap_or(LOOSE);
     let (w, h) = (lerp(cw, PILL_W), lerp(ch, PILL_H));
+    let working = ch > LOOSE.1 + 0.5;
     let mark = status_mark(&ticket.id, ticket.status, z, t, window, cx);
-    let bar = checks_bar(ticket, t, window, cx);
+    let bar = checks_bar(ticket, (cw, ch), t, window, cx);
+    let room = title_w(cw);
+    let title = chip_title(
+        &ticket.title,
+        room,
+        if after.is_empty() { TITLE_LINES } else { 1 },
+        window,
+    );
+    let tag = (!after.is_empty()).then(|| after_tag(after, room, t, window));
     // The stub's middle, sliding to the pill's as it folds.
     let label_cx = lerp(STUB_W / 2.0, cw / 2.0);
     let label_top = lerp(22.0, (ch - 14.0) / 2.0);
@@ -455,11 +573,11 @@ pub fn chip(ticket: &BoardTicket, look: ChipLook, z: f32, t: &Tokens, window: &m
                 ..t.accent
             })
     });
-    let perforation = (0..((PERF_TO - PERF_FROM) / 4.0) as usize).map(|i| {
+    let perforation = (0..((ch - 2.0 * PERF_INSET) / 4.0) as usize).map(|i| {
         div()
             .absolute()
             .left(fu(STUB_W))
-            .top(fu(PERF_FROM + 4.0 * i as f32))
+            .top(fu(PERF_INSET + 4.0 * i as f32))
             .w(fu(1.))
             .h(fu(2.))
             .bg(t.border_strong)
@@ -469,7 +587,7 @@ pub fn chip(ticket: &BoardTicket, look: ChipLook, z: f32, t: &Tokens, window: &m
         .size(fu(0.))
         .left_0()
         .top_0()
-        .when(look.faded, |d| d.opacity(0.45))
+        .when(look.faded, |d| d.opacity(0.55))
         .child(
             div()
                 .absolute()
@@ -504,11 +622,13 @@ pub fn chip(ticket: &BoardTicket, look: ChipLook, z: f32, t: &Tokens, window: &m
                 div()
                     .absolute()
                     .left(fu(STUB_W + 8.0))
-                    .top_0()
-                    .w(fu(cw - STUB_W - 16.0))
-                    .h(fu(ch))
+                    .top(fu(if working { (ch - WORKING_BODY) / 2.0 } else { 0.0 }))
+                    .w(fu(room))
+                    .h(fu(if working { WORKING_BODY } else { ch }))
                     .flex()
-                    .items_center()
+                    .flex_col()
+                    .when(!working, Styled::justify_center)
+                    .gap(fu(2.))
                     .opacity(rest)
                     .child(
                         div()
@@ -520,12 +640,9 @@ pub fn chip(ticket: &BoardTicket, look: ChipLook, z: f32, t: &Tokens, window: &m
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(t.text_primary)
                             .whitespace_nowrap()
-                            .children(
-                                chip_title(&ticket.title, window)
-                                    .into_iter()
-                                    .map(|line| div().child(line)),
-                            ),
-                    ),
+                            .children(title.into_iter().map(|line| div().child(line))),
+                    )
+                    .children(tag),
             )
         })
         .child(
@@ -557,30 +674,59 @@ fn stub_label(ticket: &BoardTicket, window: &Window) -> String {
     ellipsized(&ticket.label(), STUB_W as f64 - 4.0, &measure)
 }
 
-/// The lane's own colour in a chip's box, so arrows passing under a faded
-/// chip don't show through it.
-pub fn underlay(t: &Tokens) -> Div {
+/// RAIL-204: a ticket done on its rail, as a solid bead in the Finished
+/// row, filling its box: `bg_elevated`, a 1-unit `border` edge, an 8-unit
+/// `Check` in `status_done` and `T-41`, 3 apart and centred.
+pub fn bead(text: String, opacity: f32, z: f32, t: &Tokens) -> Div {
     div()
         .absolute()
-        .left_0()
-        .top_0()
-        .w(fu(CHIP_W as f32))
-        .h(fu(CHIP_H as f32))
-        .rounded(fu(8.))
-        .bg(t.bg_canvas)
-        .child(div().size_full().rounded(fu(8.)).bg(t.bg_sunken))
+        .inset_0()
+        .rounded_full()
+        .bg(t.bg_elevated)
+        .border(fu(1.))
+        .border_color(t.border)
+        .opacity(opacity)
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(fu(3.))
+        .child(icon(Icon::Check, 8.0 * z, 2.5, t.status_done))
+        .child(
+            div()
+                .text_size(fu(11.))
+                .line_height(fu(14.))
+                .font_features(fonts::tabular())
+                .text_color(t.text_tertiary)
+                .whitespace_nowrap()
+                .child(text),
+        )
 }
 
-/// RAIL-048: where a ticket that moved on was: the ID pill its chip folded
-/// down to (RAIL-110), no fill, a dashed edge, `T-41`.
+/// RAIL-048: the accent ring round a solid bead after a click showed its
+/// ticket, fading over its second (`p` 0…1).
+pub fn bead_ring(p: f32, t: &Tokens) -> Div {
+    let a = 1.0 - crate::theme::motion::ease_out(p);
+    div()
+        .absolute()
+        .left(fu(-3.))
+        .top(fu(-3.))
+        .right(fu(-3.))
+        .bottom(fu(-3.))
+        .rounded_full()
+        .border(fu(2.))
+        .border_color(Rgba {
+            a: t.accent.a * a,
+            ..t.accent
+        })
+}
+
+/// RAIL-048: where a ticket that moved on was: a dashed bead in the
+/// Finished row (RAIL-204), filling its box, no fill, `T-41`.
 pub fn place(text: String, opacity: f32, z: f32, t: &Tokens) -> Div {
     let color = t.border_strong;
     div()
         .absolute()
-        .left_0()
-        .top_0()
-        .w(fu(PILL_W))
-        .h(fu(PILL_H))
+        .inset_0()
         .opacity(opacity)
         .child(
             canvas(
@@ -778,7 +924,7 @@ impl crate::board::canvas::BoardCanvas {
             .aria_label(START_HERE)
             .absolute()
             .right(fu(6.))
-            .top(fu((CHIP_H as f32 - 22.0) / 2.0))
+            .top(fu((LOOSE.1 - 22.0) / 2.0))
             .size(fu(22.))
             .pl(fu(2.))
             .flex()

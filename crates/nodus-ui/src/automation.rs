@@ -95,7 +95,12 @@
 //!                                                  {rail, hot, asking: add | change | null, field:
 //!                                                  {text, focused} | null, box: {x, y, w, h}, rows:
 //!                                                  [{part: before | line:<id> | ci | add | change |
-//!                                                  none | field, x, y, w, h}]} | null (CHECK-101)}}
+//!                                                  none | field, x, y, w, h}]} | null (CHECK-101),
+//!                                                  stations: [{rail, w, h, stacked, box, wells:
+//!                                                  [{station, count, cols, box, label}], tickets:
+//!                                                  [{id, station, index, box}], beads: [{id,
+//!                                                  movedTo, box}], preparing: [box]}] (RAIL-197's
+//!                                                  as drawn, boxes {x, y, w, h})}
 //! {"cmd":"bar"}                                   the board's prompt bar as last drawn (points):
 //!                                                  {text, target, into, open, focused, sending,
 //!                                                  takes, attached: [chips, BAR-046], pill: {x, y,

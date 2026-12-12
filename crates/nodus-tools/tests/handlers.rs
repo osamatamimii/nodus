@@ -2523,8 +2523,8 @@ async fn lists_rails_and_leaves_their_sessions_out() {
     assert_eq!(
         listed["rails"],
         json!([
-            { "id": "code", "name": "Code", "x": 0.0, "y": 1000.0, "w": 286.0, "h": 470.0, "tickets": 1 },
-            { "id": "review", "name": "Review", "x": 400.0, "y": 1000.0, "w": 286.0, "h": 470.0, "tickets": 0 }
+            { "id": "code", "name": "Code", "x": 0.0, "y": 1000.0, "w": 424.0, "h": 470.0, "tickets": 1 },
+            { "id": "review", "name": "Review", "x": 400.0, "y": 1000.0, "w": 424.0, "h": 470.0, "tickets": 0 }
         ])
     );
     assert_eq!(
@@ -2805,7 +2805,7 @@ async fn create_rail_makes_a_rail_with_its_job_and_an_arrow_to_a_rail_there() {
                 "after": [{ "rail": "Release", "transfer": "copy" }] })
     );
     let rail = f.board.rail("p1", &id).unwrap();
-    assert_eq!((rail.w, rail.h, rail.created_at), (286.0, 470.0, NOW));
+    assert_eq!((rail.w, rail.h, rail.created_at), (424.0, 470.0, NOW));
     assert_eq!(rail.brain_id, None);
     // Its arrow runs from it to Release, drawn by the session.
     let links = f.links();
@@ -3069,7 +3069,7 @@ async fn create_rail_goes_near_a_point_or_inside_a_frame() {
     let grown = frame(&f, &id).unwrap();
     assert_eq!(
         (grown.x, grown.y, grown.w, grown.h),
-        (-3000.0, 2000.0, Some(334.0), Some(538.0))
+        (-3000.0, 2000.0, Some(24.0 + 424.0 + 24.0), Some(538.0))
     );
     // The next goes under it, and the frame grows again.
     let next = f

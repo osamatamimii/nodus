@@ -289,8 +289,8 @@ async fn rail_184_sets_three_rails_up_with_arrows() {
     assert!(f.board.wants_brain("p", &second.id), "its brain is the core's to start");
     assert!(!f.board.wants_brain("p", &third.id));
     // In a row to its right, 64 apart, tops level, at a new rail's size.
-    assert_eq!((second.x, second.y), (3000.0 + 286.0 + 64.0, 0.0));
-    assert_eq!((third.x, third.y), (second.x + 286.0 + 64.0, 0.0));
+    assert_eq!((second.x, second.y), (3000.0 + BoardRail::W + 64.0, 0.0));
+    assert_eq!((third.x, third.y), (second.x + BoardRail::W + 64.0, 0.0));
     assert_eq!((third.w, third.h), (BoardRail::W, BoardRail::H));
 
     // Arrows by the names Claude gave the draft's rails: Build → Review 2

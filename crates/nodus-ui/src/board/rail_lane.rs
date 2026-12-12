@@ -30,10 +30,10 @@ pub const SETTING_UP: &str = "Setting it up…";
 /// RAIL-181: a lane drawn again asks again this long after none came.
 const ASK_AGAIN: Duration = Duration::from_secs(60);
 
-/// RAIL-174 … RAIL-176: the lane's lengths, in board units: its top under
-/// the header, the explanation's line, the field, a guess, and the gaps
-/// between them.
-pub const TOP: f64 = nodus_board::rails::diagram::HEADER_H + 16.0;
+/// RAIL-174 … RAIL-176: the lane's lengths, in board units: its top, 16
+/// under the header on the panel, the explanation's line, the field, a
+/// guess, and the gaps between them.
+pub const TOP: f64 = nodus_board::rails::stations::HEADER_H + 16.0;
 pub const LINE_H: f64 = 16.0;
 pub const FIELD_H: f64 = 30.0;
 pub const GUESS_H: f64 = 26.0;

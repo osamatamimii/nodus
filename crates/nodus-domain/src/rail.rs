@@ -106,8 +106,8 @@ pub struct RailEvent {
 pub struct BoardRail {
     pub id: String,
     pub name: String,
-    /// Its box, in board units. It's drawn taller when its diagram needs it
-    /// (RAIL-029).
+    /// Its box, in board units. It's drawn taller when its stations need it
+    /// (RAIL-029), and at least 220 wide (RAIL-028).
     pub x: f64,
     pub y: f64,
     pub w: f64,
@@ -152,8 +152,10 @@ pub struct BoardRail {
 }
 
 impl BoardRail {
-    /// RAIL-002: a new rail's size.
-    pub const W: f64 = 286.0;
+    /// RAIL-002: a new rail's size: its two stations, Up next and Working,
+    /// side by side; one made with checks is as wide as three (`W_CHECKS`).
+    pub const W: f64 = 424.0;
+    pub const W_CHECKS: f64 = 628.0;
     pub const H: f64 = 470.0;
     /// RAIL-001: the bounds of its box.
     pub const MIN_W: f64 = 200.0;
@@ -978,7 +980,7 @@ mod tests {
         let rail = BoardRail::new("r1", "Rail", 10.0, 20.0, 5.0);
         assert_eq!(
             crate::json::to_string(&rail).unwrap(),
-            r#"{"id":"r1","name":"Rail","x":10,"y":20,"w":286,"h":470,"mode":"simple","pace":2,"processor":"fresh","createdAt":5}"#
+            r#"{"id":"r1","name":"Rail","x":10,"y":20,"w":424,"h":470,"mode":"simple","pace":2,"processor":"fresh","createdAt":5}"#
         );
     }
 

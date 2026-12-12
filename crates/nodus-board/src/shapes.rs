@@ -278,7 +278,7 @@ pub fn item_rect(board: &BoardState, id: &str) -> Option<Rect> {
         return Some(rect(v.x, v.y, size.w, size.h));
     }
     if let Some(rail) = board.rails.get(id) {
-        return Some(crate::rails::diagram::drawn_rect(
+        return Some(crate::rails::stations::drawn_rect(
             rail,
             &crate::rails::Tickets::new(board.tickets.values()),
         ));

@@ -21,7 +21,8 @@ use gpui::{
 };
 use nodus_board::geometry::{Point, Size};
 use nodus_board::rails::order::Tickets;
-use nodus_board::rails::{NewTicket, RailPatch, TicketPatch, checks, diagram, outputs};
+use nodus_board::rails::stations::{self, Extras};
+use nodus_board::rails::{NewTicket, RailPatch, TicketPatch, checks, loose, outputs};
 use nodus_core::{CommandResult, Nodus, TicketDraft};
 use nodus_domain::{
     BoardRail, BoardSnapshot, BoardTicket, PauseWhy, RailMode, RailProcessor, Rect, TicketStatus, Transfer, js,
@@ -266,8 +267,8 @@ impl DraftCard {
             rail: String::new(),
             rail_name: String::new(),
             at: Some(Point {
-                x: js::round(p.x - diagram::CHIP_W / 2.0),
-                y: js::round(p.y - diagram::CHIP_H / 2.0),
+                x: js::round(p.x - loose::CHIP_W / 2.0),
+                y: js::round(p.y - loose::CHIP_H / 2.0),
             }),
             title: String::new(),
             brief: String::new(),
@@ -332,6 +333,10 @@ pub(crate) struct Hover {
 /// What the canvas keeps for its rails.
 #[derive(Default)]
 pub(crate) struct RailsUi {
+    /// RAIL-206: the width each rail's stations wanted when it was last
+    /// drawn here, so a rail narrower than them widens the first time it's
+    /// drawn and when it gets Checking, and a resize isn't undone.
+    pub fitted: std::collections::HashMap<String, f64>,
     pub rename: Option<RenameField>,
     /// TICKET-010: the add bar, one at a time.
     pub add: Option<AddBar>,
@@ -437,17 +442,6 @@ impl RailsUi {
             .filter(move |d| d.rail == rail && !matches!(&d.state, Prep::Landed(id) if on_board(id)))
     }
 
-    /// TICKET-066: how many chips each rail shows, for its diagram.
-    pub fn chip_counts(&self, on_board: &dyn Fn(&str) -> bool) -> std::collections::HashMap<String, usize> {
-        let mut out = std::collections::HashMap::new();
-        for d in &self.drafting {
-            if !matches!(&d.state, Prep::Landed(id) if on_board(id)) {
-                *out.entry(d.rail.clone()).or_insert(0) += 1;
-            }
-        }
-        out
-    }
-
     /// TICKET-066: chips whose ticket the board has now go, the ticket in
     /// their place, and so do those of rails that are gone.
     pub fn settle_chips(&mut self, on_board: &dyn Fn(&str) -> bool, rail_here: &dyn Fn(&str) -> bool) {
@@ -472,7 +466,7 @@ impl RailsUi {
 /// units, never under 200×240 (RAIL-028).
 pub fn resized(rect: Rect, dx: f64, dy: f64) -> Rect {
     Rect {
-        w: (rect.w + dx).max(BoardRail::MIN_W),
+        w: (rect.w + dx).max(stations::MIN_W),
         h: (rect.h + dy).max(BoardRail::MIN_H),
         ..rect
     }
@@ -614,29 +608,35 @@ impl BoardCanvas {
             .map(|n| n.id.clone())
     }
 
-    /// A rail's diagram as drawn: at the width its node has now.
-    pub(crate) fn rail_layout(board: &BoardSnapshot, rail: &BoardRail, w: f64) -> diagram::Layout {
-        Self::rail_layout_with(board, rail, w, 0)
-    }
-
-    /// [`Self::rail_layout`] with room for `preparing` chips (TICKET-066).
-    pub(crate) fn rail_layout_with(
-        board: &BoardSnapshot,
-        rail: &BoardRail,
-        w: f64,
-        preparing: usize,
-    ) -> diagram::Layout {
-        let tickets = Tickets::new(&board.tickets);
-        if (rail.w - w).abs() < f64::EPSILON {
-            diagram::layout_with(rail, &tickets, preparing)
-        } else {
-            diagram::layout_with(&BoardRail { w, ..rail.clone() }, &tickets, preparing)
+    /// What a rail shows besides its tickets, which its stations make room
+    /// for: the chips of tickets Claude is preparing for it (TICKET-066),
+    /// and an exception's line under its status bar the board doesn't keep
+    /// (RAIL-025): Claude's look while it works on the rail's checks (28
+    /// CHECK-107), or the ask to allow them (CHECK-143).
+    pub(crate) fn rail_extras(&self, board: &BoardSnapshot, rail: &BoardRail) -> Extras {
+        let on_board = |id: &str| board.tickets.iter().any(|t| t.id == id);
+        Extras {
+            preparing: self.rails.chips_on(&rail.id, &on_board).count(),
+            note: self.checks_work_words(board, &rail.id).is_some()
+                || (!self.checks_off && super::rail_checks::asks_to_allow(rail)),
         }
     }
 
-    /// A ticket's chip on the board: its rail's node and its slot there,
-    /// its own node while it's loose (TICKET-030), or its chip in its
-    /// view's tray (VIEW-168).
+    /// A rail's stations as drawn (RAIL-197): at the width its node has now
+    /// (live while it's resized, RAIL-028), with room for its extras.
+    pub(crate) fn rail_layout(&self, board: &BoardSnapshot, rail: &BoardRail, w: f64) -> stations::Layout {
+        let tickets = Tickets::new(&board.tickets);
+        let extras = self.rail_extras(board, rail);
+        if (rail.w - w).abs() < f64::EPSILON {
+            stations::layout_with(rail, &tickets, extras)
+        } else {
+            stations::layout_with(&BoardRail { w, ..rail.clone() }, &tickets, extras)
+        }
+    }
+
+    /// A ticket's chip on the board: its rail's node and its chip there, or
+    /// its solid bead once it's done (RAIL-204), its own node while it's
+    /// loose (TICKET-030), or its chip in its view's tray (VIEW-168).
     pub(crate) fn ticket_box(&self, ticket_id: &str) -> Option<Rect> {
         let board = self.board.as_ref()?;
         let ticket = board.tickets.iter().find(|t| t.id == ticket_id)?;
@@ -648,15 +648,11 @@ impl BoardCanvas {
         }
         let rail = board.rails.iter().find(|r| r.id == ticket.rail)?;
         let node = self.node(&rail.id)?;
-        let layout = Self::rail_layout(board, rail, node.size.w);
-        let slot = layout
-            .slots
-            .iter()
-            .find(|s| s.id == ticket_id && s.moved_to.is_none())?;
+        let at = self.rail_layout(board, rail, node.size.w).ticket_rect(ticket_id)?;
         Some(Rect {
-            x: node.position.x + slot.rect.x,
-            y: node.position.y + slot.rect.y,
-            ..slot.rect
+            x: node.position.x + at.x,
+            y: node.position.y + at.y,
+            ..at
         })
     }
 
@@ -754,6 +750,44 @@ impl BoardCanvas {
                 cx.notify();
             }
         });
+    }
+
+    /// RAIL-206: a rail narrower than its stations widens to fit them the
+    /// first time it's drawn here, and when it gets Checking, while the
+    /// room to its right is clear of the board's things, frames, other
+    /// rails and the dock; it's saved so (`rails:change` with `w`).
+    /// Otherwise it stacks them (RAIL-205). A rail being resized, or one
+    /// whose width the user set since it was last fitted, is left as it is;
+    /// a read-only board's rails don't widen.
+    pub(crate) fn fit_rails(&mut self, board: &BoardSnapshot, cx: &mut Context<'_, Self>) {
+        if self.rails_locked() {
+            return;
+        }
+        let tickets = Tickets::new(&board.tickets);
+        let dock = Some(nodus_board::geometry::dock_rect(board.archive));
+        let mut widen: Vec<(String, f64)> = Vec::new();
+        for rail in &board.rails {
+            let ideal = stations::ideal_width(rail, &tickets);
+            if self.rails.fitted.insert(rail.id.clone(), ideal) == Some(ideal) || self.held.contains_key(&rail.id) {
+                continue;
+            }
+            let around: Vec<Rect> = self
+                .nodes
+                .iter()
+                .filter(|n| n.id != rail.id && !n.hidden && !matches!(n.kind, NodeKind::Archive { .. } | NodeKind::Pad))
+                .map(FlowNode::rect)
+                .collect();
+            if let Some(w) = stations::widen_to(rail, &tickets, &around, dock) {
+                widen.push((rail.id.clone(), js::round(w)));
+            }
+        }
+        for (id, w) in widen {
+            let patch = RailPatch {
+                w: Some(w),
+                ..RailPatch::default()
+            };
+            self.change_rail(&id, patch, cx);
+        }
     }
 
     /// `rails:change`, shown at once.
@@ -962,7 +996,7 @@ impl BoardCanvas {
         resized(rect, dx, dy)
     }
 
-    /// It follows the pointer with no glide, its diagram reflowing.
+    /// It follows the pointer with no glide, its stations reflowing.
     pub(crate) fn rail_resize_move(
         &mut self,
         id: &str,
@@ -1588,12 +1622,47 @@ impl BoardCanvas {
             })
         });
         let mut chips = Vec::new();
+        let mut drawn = Vec::new();
         if let Some(board) = self.board.as_ref() {
+            // RAIL-197, RAIL-204: each rail's stations as drawn.
+            let vp = self.viewport;
+            for rail in &board.rails {
+                let Some(node) = self.node(&rail.id) else { continue };
+                let l = self.rail_layout(board, rail, node.size.w);
+                let at = |r: Rect| {
+                    json!({
+                        "x": f64::from(ox) + vp.x + (node.position.x + r.x) * vp.zoom,
+                        "y": f64::from(oy) + vp.y + (node.position.y + r.y) * vp.zoom,
+                        "w": r.w * vp.zoom, "h": r.h * vp.zoom,
+                    })
+                };
+                let wells: Vec<serde_json::Value> = l
+                    .wells
+                    .iter()
+                    .map(|w| json!({ "station": w.station.name(), "count": w.count, "cols": w.cols, "box": at(w.rect), "label": at(w.label) }))
+                    .collect();
+                let tickets: Vec<serde_json::Value> = l
+                    .slots
+                    .iter()
+                    .map(|s| json!({ "id": s.id, "station": s.station.name(), "index": s.index, "box": at(s.rect) }))
+                    .collect();
+                let beads: Vec<serde_json::Value> = l
+                    .finished
+                    .iter()
+                    .flat_map(|f| &f.beads)
+                    .map(|b| json!({ "id": b.id, "movedTo": b.moved_to, "box": at(b.rect) }))
+                    .collect();
+                drawn.push(json!({
+                    "rail": rail.id, "w": l.width, "h": l.height, "stacked": l.stacked, "box": at(Rect { x: 0.0, y: 0.0, w: l.width, h: l.height }),
+                    "wells": wells, "tickets": tickets, "beads": beads,
+                    "preparing": l.preparing.iter().map(|r| at(*r)).collect::<Vec<_>>(),
+                }));
+            }
             let on_board = |id: &str| board.tickets.iter().any(|t| t.id == id);
             for rail in &board.rails {
                 let Some(node) = self.node(&rail.id) else { continue };
                 let on: Vec<&Drafting> = self.rails.chips_on(&rail.id, &on_board).collect();
-                let layout = Self::rail_layout_with(board, rail, node.size.w, on.len());
+                let layout = self.rail_layout(board, rail, node.size.w);
                 let vp = self.viewport;
                 for (d, r) in on.iter().zip(&layout.preparing) {
                     let state = match &d.state {
@@ -1617,7 +1686,7 @@ impl BoardCanvas {
         let grow = self.grow_report(window, cx);
         let sentences = self.sentences_report();
         let checks = self.checks_report(window, cx);
-        json!({ "pills": pills, "bar": bar, "chips": chips, "card": card, "kept": self.rails.kept, "lanes": lanes, "grow": grow, "sentences": sentences, "job": self.rails.job, "checks": checks })
+        json!({ "pills": pills, "bar": bar, "chips": chips, "card": card, "kept": self.rails.kept, "lanes": lanes, "grow": grow, "sentences": sentences, "job": self.rails.job, "checks": checks, "stations": drawn })
     }
 
     /// TICKET-010: the pointer moved: the rail it's over, or the pill it's
@@ -1759,6 +1828,20 @@ impl BoardCanvas {
             });
         })
         .detach();
+    }
+
+    /// RAIL-204: a click on a solid bead (a ticket done on its rail) shows
+    /// its card (TICKET-020) beside it at once, until the pointer leaves
+    /// both, as resting on it does.
+    pub(crate) fn open_bead_card(&mut self, id: &str, cx: &mut Context<'_, Self>) {
+        self.rails.hover_timer = None;
+        self.rails.hover = Some(Hover {
+            ticket: id.to_owned(),
+            over_chip: true,
+            over_card: false,
+            shown: true,
+        });
+        cx.notify();
     }
 
     /// TICKET-021: a ticket's latest session in the session window, or its
@@ -2306,10 +2389,11 @@ mod tests {
                 ..r
             }
         );
+        // RAIL-028: never under 220×240, so one chip fits.
         assert_eq!(
             resized(r, -500.0, -500.0),
             Rect {
-                w: 200.0,
+                w: 220.0,
                 h: 240.0,
                 ..r
             }
@@ -2517,8 +2601,7 @@ mod tests {
         let has_t9 = |id: &str| id == "t9";
         let keys: Vec<u64> = ui.chips_on("a", &has_t9).map(|d| d.key).collect();
         assert_eq!(keys, [1, 3, 4]);
-        let counts = ui.chip_counts(&has_t9);
-        assert_eq!((counts.get("a"), counts.get("b")), (Some(&3), Some(&1)));
+        assert_eq!(ui.chips_on("b", &has_t9).count(), 1);
         // The board has it: its chip goes, the ticket in its place; and so
         // do the chips of a rail that's gone.
         ui.settle_chips(&has_t9, &|rail| rail == "a");

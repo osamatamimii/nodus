@@ -13,8 +13,8 @@ use gpui::{
     AnyElement, Context, CursorStyle, ElementId, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
     MouseButton, ParentElement, StatefulInteractiveElement, Styled, Window, div, px,
 };
-use nodus_board::rails::diagram;
 use nodus_board::rails::order::Tickets;
+use nodus_board::rails::stations;
 
 use super::icons::{OvIcon, ov_icon};
 use super::ink::edges::BAR_ROW;
@@ -134,7 +134,7 @@ impl BoardCanvas {
                 let NodeKind::Rail { index } = n.kind else { return None };
                 let rail = board.rails.get(index)?;
                 let empty = tickets.on_rail(&rail.id).is_empty()
-                    && diagram::places(rail, &tickets).is_empty()
+                    && stations::places(rail, &tickets).is_empty()
                     && self.rails.chips_on(&rail.id, &on_board).next().is_none();
                 let state = PillState {
                     hovered: self.rails.pill.as_ref().is_some_and(|h| h.holds(&rail.id, now)),

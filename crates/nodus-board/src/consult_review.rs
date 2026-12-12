@@ -449,8 +449,8 @@ impl Board {
             let at = self.store.read(|state| {
                 let board = state.board(project_id)?;
                 let size = Size {
-                    w: crate::rails::diagram::CHIP_W,
-                    h: crate::rails::diagram::CHIP_H,
+                    w: crate::rails::loose::CHIP_W,
+                    h: crate::rails::loose::CHIP_H,
                 };
                 Some(find_spot_beside(
                     card.rect(),

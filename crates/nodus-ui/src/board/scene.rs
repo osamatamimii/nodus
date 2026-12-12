@@ -8,8 +8,8 @@
 use std::collections::{HashMap, HashSet};
 
 use nodus_board::geometry::{CARD_H, NOTE_H, NOTE_W, Point, Size, note_pad_rect, note_size, view_size};
-use nodus_board::rails::diagram;
 use nodus_board::rails::order::Tickets;
+use nodus_board::rails::{loose, stations};
 use nodus_domain::{BoardRail, BoardSnapshot, Rect, SessionStatus};
 
 use super::layout::{
@@ -72,7 +72,7 @@ pub enum NodeKind {
         index: usize,
     },
     /// Index into the board's rails (RAIL-020): an area under the cards,
-    /// drawn as tall as its diagram needs (RAIL-029).
+    /// drawn as tall as its stations need (RAIL-029).
     Rail {
         index: usize,
     },
@@ -214,9 +214,10 @@ pub struct BuildInput<'a> {
     pub with_claude: &'a HashSet<String>,
     /// The docs with a comment being written, whose margin shows (DOC-111).
     pub drafting: &'a HashSet<String>,
-    /// TICKET-066: how many chips of tickets Claude is preparing each rail
-    /// shows, which its diagram makes room for.
-    pub preparing: &'a HashMap<String, usize>,
+    /// TICKET-066, RAIL-025: what each rail shows besides its tickets: the
+    /// chips of tickets Claude is preparing for it, and an exception's line
+    /// the board doesn't keep, by its id; its stations make room for them.
+    pub extras: &'a HashMap<String, stations::Extras>,
 }
 
 /// `buildNodes` (BOARD-007): archive, pad, sections, cards, views, shapes
@@ -235,7 +236,7 @@ pub fn build_nodes(input: BuildInput<'_>) -> Vec<FlowNode> {
         in_window,
         with_claude,
         drafting,
-        preparing,
+        extras,
     } = input;
     let prev_by_id: HashMap<&str, &FlowNode> = prev.iter().map(|n| (n.id.as_str(), n)).collect();
     let archived_count = board.cards.iter().filter(|c| c.node.archived).count();
@@ -293,15 +294,25 @@ pub fn build_nodes(input: BuildInput<'_>) -> Vec<FlowNode> {
     // BOARD-020, FRAME-001: frames, oldest first.
     let (free_notes, _) = split_notes(&board.notes, &board.cards);
     let tickets = Tickets::new(&board.tickets);
-    let preparing_on = |id: &str| preparing.get(id).copied().unwrap_or(0);
+    let extras_of = |id: &str| extras.get(id).copied().unwrap_or_default();
+    let drawn = |r: &BoardRail| {
+        let l = stations::layout_with(r, &tickets, extras_of(&r.id));
+        Size {
+            w: l.width,
+            h: l.height,
+        }
+    };
     let rails: Vec<Rect> = board
         .rails
         .iter()
-        .map(|r| Rect {
-            x: r.x,
-            y: r.y,
-            w: r.w,
-            h: diagram::drawn_height(r, &diagram::layout_with(r, &tickets, preparing_on(&r.id))),
+        .map(|r| {
+            let size = drawn(r);
+            Rect {
+                x: r.x,
+                y: r.y,
+                w: size.w,
+                h: size.h,
+            }
         })
         .collect();
     for (index, view) in section_views(&board.sections, &board.cards).into_iter().enumerate() {
@@ -355,8 +366,8 @@ pub fn build_nodes(input: BuildInput<'_>) -> Vec<FlowNode> {
     }
 
     // RAIL-020, RAIL-029: rails, areas over the frames and under the cards,
-    // each as tall as its diagram needs at the width it's drawn (live while
-    // it's resized, RAIL-028).
+    // each as tall as its stations need at the width it's drawn (live while
+    // it's resized, RAIL-028), and at least 220 wide.
     for (index, rail) in board.rails.iter().enumerate() {
         let p = prev_by_id.get(rail.id.as_str());
         let live = held.get(&rail.id);
@@ -366,11 +377,13 @@ pub fn build_nodes(input: BuildInput<'_>) -> Vec<FlowNode> {
             h: r.h,
             ..rail.clone()
         });
-        let h = match &shown {
-            Some(shown) => diagram::drawn_height(shown, &diagram::layout_with(shown, &tickets, preparing_on(&rail.id))),
-            None => rails[index].h,
+        let size = match &shown {
+            Some(shown) => drawn(shown),
+            None => Size {
+                w: rails[index].w,
+                h: rails[index].h,
+            },
         };
-        let shown = shown.as_ref().unwrap_or(rail);
         out.push(FlowNode {
             id: rail.id.clone(),
             kind: NodeKind::Rail { index },
@@ -379,7 +392,7 @@ pub fn build_nodes(input: BuildInput<'_>) -> Vec<FlowNode> {
                 (None, Some(p)) if held_here => p.position,
                 _ => Point { x: rail.x, y: rail.y },
             },
-            size: Size { w: shown.w, h },
+            size,
             hidden: false,
             z: -1,
             draggable: true,
@@ -687,7 +700,7 @@ pub fn build_nodes(input: BuildInput<'_>) -> Vec<FlowNode> {
     }
     // TICKET-030: loose tickets' chips, with the cards, views and docs.
     for (index, ticket) in board.tickets.iter().enumerate() {
-        let Some(chip) = diagram::loose_rect(ticket) else {
+        let Some(chip) = loose::chip_rect(ticket) else {
             continue;
         };
         let p = prev_by_id.get(ticket.id.as_str());
@@ -913,7 +926,7 @@ mod tests {
             in_window: &[],
             with_claude: &HashSet::new(),
             drafting: &HashSet::new(),
-            preparing: &HashMap::new(),
+            extras: &HashMap::new(),
         })
     }
 
@@ -1054,7 +1067,7 @@ mod tests {
             in_window: &[],
             with_claude: &HashSet::new(),
             drafting: &HashSet::new(),
-            preparing: &HashMap::new(),
+            extras: &HashMap::new(),
         });
         let d = get(&nodes, "d");
         assert_eq!((d.position.x, d.size.w, d.size.h), (880.0, 720.0, 500.0));
@@ -1073,7 +1086,7 @@ mod tests {
             in_window: &in_window,
             with_claude: &HashSet::new(),
             drafting: &HashSet::new(),
-            preparing: &HashMap::new(),
+            extras: &HashMap::new(),
         });
         let d = get(&nodes, "d");
         assert_eq!((d.size, d.z), (Size { w: 214.0, h: 160.0 }, 0));
@@ -1092,7 +1105,7 @@ mod tests {
             in_window: &[],
             with_claude: &with_claude,
             drafting: &HashSet::new(),
-            preparing: &HashMap::new(),
+            extras: &HashMap::new(),
         });
         assert_eq!(
             get(&nodes, "d").size,
@@ -1118,7 +1131,7 @@ mod tests {
                 in_window: &[],
                 with_claude: &with_claude,
                 drafting,
-                preparing: &HashMap::new(),
+                extras: &HashMap::new(),
             })
         };
         let wide = Size {

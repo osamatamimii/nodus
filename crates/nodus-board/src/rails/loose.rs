@@ -5,13 +5,29 @@
 //! core decides when, as it steps the rails; this is the board's side.
 
 use nodus_domain::js;
-use nodus_domain::{BoardTicket, TicketStatus};
+use nodus_domain::{BoardTicket, Rect, TicketStatus};
 use nodus_store::BoardState;
 
 use super::{NewTicket, TICKET_GONE, let_go, make, order, outputs};
 use crate::board::Board;
 use crate::geometry::Point;
 use crate::{BoardError, Effects};
+
+/// TICKET-031: a loose ticket's chip, and a chip held in a view's tray
+/// (VIEW-168): smaller than one on a rail (RAIL-043).
+pub const CHIP_W: f64 = 124.0;
+pub const CHIP_H: f64 = 44.0;
+
+/// TICKET-030: a loose ticket's chip on the board.
+pub fn chip_rect(ticket: &BoardTicket) -> Option<Rect> {
+    let (x, y) = ticket.loose_at()?;
+    Some(Rect {
+        x,
+        y,
+        w: CHIP_W,
+        h: CHIP_H,
+    })
+}
 
 /// TICKET-036: why ▶ doesn't start a ticket.
 pub const ON_A_RAIL: &str = "It’s on a rail, which runs it in its turn.";
@@ -98,5 +114,32 @@ impl Board {
         self.apply(effects);
         self.rails_changed(project_id);
         Ok(ticket)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rails::tests::ticket;
+
+    #[test]
+    fn ticket_031_a_loose_ticket_s_chip_is_124_by_44_where_it_is() {
+        let on_rail = ticket("a", 1, "code");
+        assert_eq!(chip_rect(&on_rail), None);
+        let loose = BoardTicket {
+            rail: String::new(),
+            x: Some(500.0),
+            y: Some(80.0),
+            ..on_rail
+        };
+        assert_eq!(
+            chip_rect(&loose),
+            Some(Rect {
+                x: 500.0,
+                y: 80.0,
+                w: 124.0,
+                h: 44.0
+            })
+        );
     }
 }

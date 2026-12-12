@@ -4,17 +4,16 @@
 //! beads and the status bar at the panel's foot. Positions are in board
 //! units from the rail's top-left corner.
 //!
-//! It's what the raised panel draws (T-216), standing in for [`super::diagram`]
-//! there: the height a rail is drawn at, where each ticket, bead and
-//! prepared chip is, where a ticket dragged in lands, how wide the stations
-//! want the rail, and the counts the status bar shows.
+//! It's what the raised panel draws (T-216): the height a rail is drawn at,
+//! where each ticket, bead and prepared chip is, where a ticket dragged in
+//! lands, how wide the stations want the rail, and the counts the status
+//! bar shows.
 
 use std::collections::HashSet;
 
 use nodus_domain::{BoardRail, BoardTicket, Rect, TicketStatus};
 
 use super::checks::CheckPlan;
-use super::diagram::{moved_to, places};
 use super::order::Tickets;
 use super::outputs::moved_on;
 use crate::geometry::{GAP, intersects};
@@ -263,6 +262,28 @@ impl Layout {
     pub fn is_empty(&self) -> bool {
         self.wells.is_empty()
     }
+}
+
+/// RAIL-048: the tickets that moved on from this rail whose places it still
+/// draws: done on it, on another rail now, and not cleared (RAIL-033).
+pub fn places<'a>(rail: &BoardRail, tickets: &Tickets<'a>) -> Vec<&'a BoardTicket> {
+    tickets
+        .all()
+        .iter()
+        .copied()
+        .filter(|t| t.rail != rail.id && t.passed.contains(&rail.id) && !rail.cleared.contains(&t.id))
+        .collect()
+}
+
+/// RAIL-048: where a ticket went from `rail_id`: the rail after it in its
+/// `passed`, else the one it's on.
+pub fn moved_to<'a>(ticket: &'a BoardTicket, rail_id: &str) -> &'a str {
+    ticket
+        .passed
+        .iter()
+        .rposition(|r| r == rail_id)
+        .and_then(|i| ticket.passed.get(i + 1))
+        .unwrap_or(&ticket.rail)
 }
 
 /// RAIL-197: whether a rail shows Checking: while its checks run (28

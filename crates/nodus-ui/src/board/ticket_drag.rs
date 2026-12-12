@@ -24,7 +24,8 @@ use gpui::{
     Point as GPoint, Styled, Task, Window, div, point, px,
 };
 use nodus_board::geometry::Point;
-use nodus_board::rails::diagram::{CHIP_H, CHIP_W};
+use nodus_board::rails::loose::{CHIP_H, CHIP_W};
+use nodus_board::rails::stations;
 use nodus_board::rails::{BEING_CHECKED, STILL_WORKING, held, outputs};
 use nodus_domain::{BoardTicket, BoardView, Rect, TicketStatus};
 use serde_json::{Value, json};
@@ -283,6 +284,11 @@ fn stays_put(status: TicketStatus) -> bool {
     matches!(status, TicketStatus::Working | TicketStatus::Checking)
 }
 
+/// RAIL-204: whether a ticket is drawn as a solid bead: done on a rail.
+fn is_bead(ticket: &BoardTicket) -> bool {
+    ticket.status == TicketStatus::Done && !ticket.is_loose() && ticket.held_by().is_none()
+}
+
 /// TICKET-028, CHECK-011: what a ticket that stays put says under its chip.
 fn held_words(ticket: Option<&BoardTicket>) -> &'static str {
     match ticket.map(|t| t.status) {
@@ -383,9 +389,17 @@ impl BoardCanvas {
     }
 
     /// Where a lifted chip is, in board units: under the pointer where it
-    /// was grabbed, or, working, given a little from its place.
+    /// was grabbed, or, working, given a little from its place. One lifted
+    /// off a rail is an Up next chip (RAIL-043), a bead too; a loose one,
+    /// or one from a view's tray, is a loose one's (TICKET-031).
     fn lifted_box(&self, ticket: &str, start: GPoint<Pixels>, grab: Point, pointer: GPoint<Pixels>) -> Option<Rect> {
-        let working = stays_put(self.ticket(ticket)?.status);
+        let tk = self.ticket(ticket)?;
+        let working = stays_put(tk.status);
+        let (w, h) = if tk.is_loose() || tk.held_by().is_some() {
+            (CHIP_W, CHIP_H)
+        } else {
+            (stations::CHIP_W, stations::CHIP_H)
+        };
         if working {
             let home = self.ticket_box(ticket)?;
             let zoom = self.viewport.zoom.max(0.01);
@@ -400,10 +414,10 @@ impl BoardCanvas {
         }
         let p = self.to_flow(pointer);
         Some(Rect {
-            x: p.x - grab.x,
-            y: p.y - grab.y,
-            w: CHIP_W,
-            h: CHIP_H,
+            x: p.x - grab.x.min(w),
+            y: p.y - grab.y.min(h),
+            w,
+            h,
         })
     }
 
@@ -600,6 +614,11 @@ impl BoardCanvas {
     /// board (TICKET-030), or goes back (TICKET-028).
     pub(crate) fn ticket_pointer_up(&mut self, gesture: Gesture, cx: &mut Context<'_, Self>) {
         match gesture {
+            // RAIL-204: a click on a solid bead shows its card; on a chip it
+            // opens its session (TICKET-021).
+            Gesture::TicketPress { ticket, .. } if self.ticket(&ticket).is_some_and(is_bead) => {
+                self.open_bead_card(&ticket, cx);
+            }
             Gesture::TicketPress { ticket, .. } => self.open_ticket(&ticket, cx),
             Gesture::TicketDrag {
                 ticket,
@@ -972,6 +991,7 @@ impl BoardCanvas {
         {
             let look = ChipLook {
                 lifted: *lifted || self.rails.settle.is_some(),
+                size: Some((r.w as f32, r.h as f32)),
                 ..ChipLook::default()
             };
             let chip = ticket::chip(&tk, look, z, &t, window, cx);
@@ -1004,12 +1024,13 @@ impl BoardCanvas {
         if let Some((f, opacity)) = fading
             && let Some(tk) = self.ticket(&f.ticket).cloned()
         {
+            let r = f.at;
             let look = ChipLook {
                 lifted: true,
+                size: Some((r.w as f32, r.h as f32)),
                 ..ChipLook::default()
             };
             let chip = ticket::chip(&tk, look, z, &t, window, cx);
-            let r = f.at;
             out.push(
                 div()
                     .id("fading-ticket")

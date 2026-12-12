@@ -14,8 +14,8 @@ use nodus_domain::{
 use nodus_store::BoardState;
 use serde_json::Map;
 
-use super::diagram::places;
 use super::order::Tickets;
+use super::stations::places;
 use crate::NOTE_MAX_CHARS;
 
 /// RAIL-103: a ticket moves on at most this many times.

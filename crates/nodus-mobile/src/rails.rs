@@ -5,7 +5,7 @@
 //! RAIL-041), each saying what it's doing in the words of its card on the
 //! Mac (TICKET-020), with the session a tap opens (MOB-182).
 
-use nodus_board::rails::diagram;
+use nodus_board::rails::list;
 use nodus_board::rails::order::Tickets;
 use nodus_board::rails::outputs;
 use nodus_board::rails::state::{self, Tone};
@@ -47,7 +47,7 @@ pub(crate) fn glance(board: &BoardSnapshot, now: f64) -> Vec<Value> {
             let moves_on = outputs::leads_to_a_rail(&board.links, &rail.id, is_rail);
             let counts = outputs::footer_counts(rail, &tickets);
             let brain = state::brain_on_board(rail, board.cards.iter().map(|c| &c.node));
-            let listed: Vec<Value> = diagram::listed(rail, &tickets)
+            let listed: Vec<Value> = list::listed(rail, &tickets)
                 .into_iter()
                 .map(|line| match line.moved_to {
                     Some(to) => {

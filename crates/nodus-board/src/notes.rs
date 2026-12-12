@@ -158,7 +158,7 @@ pub fn obstacles(board: &BoardState, except: Option<&str>) -> Vec<Rect> {
         // And doc cards (DOC-023).
         .chain(board.docs.values().map(nodus_domain::BoardDoc::rect))
         // And loose tickets' chips (TICKET-030).
-        .chain(board.tickets.values().filter_map(crate::rails::diagram::loose_rect))
+        .chain(board.tickets.values().filter_map(crate::rails::loose::chip_rect))
         // And consultants' cards (CONS-054).
         .chain(board.consultants.values().map(nodus_domain::BoardConsultant::rect))
         .collect()

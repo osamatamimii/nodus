@@ -15,7 +15,7 @@ use nodus_domain::{TicketSource, TicketSourceKind};
 use nodus_store::BoardState;
 use serde_json::{Value, json};
 
-use super::diagram::{CHIP_H, CHIP_W};
+use super::loose::{CHIP_H, CHIP_W};
 use super::tools::{find_need, find_rail, rails_of, strings};
 use super::{NewTicket, make, outputs, put_tickets};
 use crate::BoardError;

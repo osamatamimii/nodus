@@ -11,8 +11,8 @@ use gpui::{
     MouseDownEvent, ParentElement, Rgba, ScrollEvent, StatefulInteractiveElement, Styled, Window, div,
     linear_color_stop, linear_gradient, px, relative,
 };
-use nodus_board::rails::diagram::{CHIP_H, CHIP_W};
 use nodus_board::rails::held;
+use nodus_board::rails::loose::{CHIP_H, CHIP_W};
 use nodus_domain::{BoardSnapshot, BoardTicket, BoardView, Rect, SessionStatus, ViewCommand};
 
 use super::card::{CardUi, shadows, tip_over_page};

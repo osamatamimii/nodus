@@ -26,7 +26,7 @@ use serde_json::Map;
 use super::create_rail::end_on;
 use super::order::Tickets;
 use super::outputs::outputs_of;
-use super::{RAIL_GONE, RailPatch, SIZE, diagram, rail_name, rail_obstacles, rail_rects, room_for_a_rail};
+use super::{RAIL_GONE, RailPatch, SIZE, rail_name, rail_obstacles, rail_rects, room_for_a_rail};
 use crate::archive::archive_node;
 use crate::board::Board;
 use crate::drawing::Change;
@@ -220,7 +220,7 @@ pub fn is_set_up(rail: &BoardRail) -> bool {
 /// that moved on: ⌘Z doesn't take such a rail away.
 pub fn rail_at_work(board: &BoardSnapshot, rail: &BoardRail) -> bool {
     let tickets = Tickets::new(board.tickets.iter());
-    board.tickets.iter().any(|t| t.rail == rail.id) || !diagram::places(rail, &tickets).is_empty()
+    board.tickets.iter().any(|t| t.rail == rail.id) || !super::stations::places(rail, &tickets).is_empty()
 }
 
 /// RAIL-186: a step settled on the board (`Change::onto`), less the rails

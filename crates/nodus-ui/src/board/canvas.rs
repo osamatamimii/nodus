@@ -750,7 +750,11 @@ impl BoardCanvas {
         let on_board = |id: &str| board.tickets.iter().any(|t| t.id == id);
         let rail_here = |id: &str| board.rails.iter().any(|r| r.id == id);
         self.rails.settle_chips(&on_board, &rail_here);
-        let preparing = self.rails.chip_counts(&on_board);
+        let extras: HashMap<String, nodus_board::rails::stations::Extras> = board
+            .rails
+            .iter()
+            .map(|r| (r.id.clone(), self.rail_extras(&board, r)))
+            .collect();
         let stack = self.stack_view();
         let now = self.now();
         let prev = std::mem::take(&mut self.nodes);
@@ -767,7 +771,7 @@ impl BoardCanvas {
             in_window: &self.last_in_modal,
             with_claude: &self.last_with_claude,
             drafting: &self.last_drafting,
-            preparing: &preparing,
+            extras: &extras,
         });
         for node in &mut self.nodes {
             if self.raised.contains(&node.id) {
@@ -795,6 +799,8 @@ impl BoardCanvas {
             .collect();
         self.moments
             .observe_transits(&board, Instant::now(), still, &|id| lengths.get(id).copied());
+        // RAIL-206: old rails narrower than their stations widen to fit.
+        self.fit_rails(&board, cx);
         self.sync_selection(cx);
         self.flight_timer = scene::next_landing(&self.flights).map(|until| {
             let wait = (until - now).max(0.0) + 20.0;

@@ -15,8 +15,8 @@ use nodus_board::frames::{SectionView, holds_centre, section_status, section_vie
 use nodus_board::geometry::{Point, card_size, note_size, view_size};
 use nodus_board::ink_draw::{self, LABEL_FONT, LABEL_LINE, PEN_WIDTH, Seg};
 use nodus_board::notes::{STICKER_H, STICKER_W, split_notes, sticker_at};
-use nodus_board::rails::diagram::{self, ARROW_HEAD, ARROW_W, PLACE_H, PLACE_W};
 use nodus_board::rails::order::Tickets;
+use nodus_board::rails::{loose, stations};
 use nodus_board::routes::{self, End, HeadMark, LINK_BAR_W, LINK_WIDTH};
 use nodus_board::{shapes, viewport};
 use nodus_domain::{
@@ -121,9 +121,11 @@ struct Frame {
     count: usize,
 }
 
-/// RAIL-020…RAIL-048: a rail's lane, its name, its tickets' chips where the
-/// diagram puts them, the places of those that moved on, the needs' arrows,
-/// and its footer, as the Rails tab says them (MOB-180, MOB-181).
+/// RAIL-020…RAIL-048: a rail's lane, its name, its tickets' chips where its
+/// stations put them (RAIL-197), the beads of its Finished row as places,
+/// and its footer, as the Rails tab says them (MOB-180, MOB-181). `arrows`
+/// is always empty since need arrows went (RAIL-047), kept for the phone
+/// apps that read it.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Rail {
@@ -135,7 +137,7 @@ struct Rail {
     footer: Option<Value>,
     chips: Vec<Chip>,
     places: Vec<Place>,
-    arrows: Vec<Arrow>,
+    arrows: Vec<Value>,
 }
 
 /// A ticket's chip (RAIL-044), on its rail or loose on the board
@@ -163,17 +165,6 @@ struct Place {
     id: String,
     rect: Rect,
     label: String,
-}
-
-/// RAIL-047: a need's arrow, its line stopping at its head's base, and its
-/// filled head; dashed when the rail's brain set it.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Arrow {
-    line: Vec<P>,
-    head: [P; 3],
-    brain: bool,
-    width: f64,
 }
 
 /// A session's card (CARD-001…): its status dot, title and preview
@@ -351,16 +342,16 @@ pub(crate) fn scene(mut board: BoardSnapshot, now: f64) -> Scene {
 
     let active: Vec<&SessionCard> = board.cards.iter().filter(|c| !c.node.archived).collect();
     let (free_notes, stuck) = split_notes(&board.notes, &board.cards);
-    let rails: Vec<(&nodus_domain::BoardRail, Rect, diagram::Layout)> = board
+    let rails: Vec<(&nodus_domain::BoardRail, Rect, stations::Layout)> = board
         .rails
         .iter()
         .map(|r| {
-            let layout = diagram::layout_with(r, &tickets, 0);
+            let layout = stations::layout(r, &tickets);
             let rect = Rect {
                 x: r.x,
                 y: r.y,
-                w: r.w,
-                h: diagram::drawn_height(r, &layout),
+                w: layout.width,
+                h: layout.height,
             };
             (r, rect, layout)
         })
@@ -477,7 +468,7 @@ pub(crate) fn scene(mut board: BoardSnapshot, now: f64) -> Scene {
         ));
     }
     for ticket in board.tickets.iter().filter(|t| t.is_loose()) {
-        let Some(rect) = diagram::loose_rect(ticket) else {
+        let Some(rect) = loose::chip_rect(ticket) else {
             continue;
         };
         boxes.insert(ticket.id.clone(), rect);
@@ -604,7 +595,7 @@ fn frame_item(
     frame: &SectionView,
     board: &BoardSnapshot,
     free_notes: &[&nodus_domain::BoardNote],
-    rails: &[(&nodus_domain::BoardRail, Rect, diagram::Layout)],
+    rails: &[(&nodus_domain::BoardRail, Rect, stations::Layout)],
 ) -> Frame {
     let inside = |r: Rect| holds_centre(frame.frame, r);
     let at = |x: f64, y: f64, w: f64, h: f64| Rect { x, y, w, h };
@@ -640,7 +631,7 @@ fn frame_item(
 fn rail_item(
     rail: &nodus_domain::BoardRail,
     rect: Rect,
-    layout: &diagram::Layout,
+    layout: &stations::Layout,
     tickets: &Tickets<'_>,
     glance: Option<&Value>,
 ) -> Rail {
@@ -649,30 +640,14 @@ fn rail_item(
             .and_then(|g| g["tickets"].as_array())
             .and_then(|all| all.iter().find(|t| t["id"] == id))
     };
+    let at = |r: Rect| Rect {
+        x: rect.x + r.x,
+        y: rect.y + r.y,
+        ..r
+    };
     let mut chips = Vec::new();
-    let mut places = Vec::new();
     for slot in &layout.slots {
         let Some(ticket) = tickets.get(&slot.id) else { continue };
-        let at = |r: Rect| Rect {
-            x: rect.x + r.x,
-            y: rect.y + r.y,
-            ..r
-        };
-        if slot.moved_to.is_some() {
-            // RAIL-048: the place, centred where its chip was.
-            let chip = at(slot.rect);
-            places.push(Place {
-                id: ticket.id.clone(),
-                rect: Rect {
-                    x: chip.x + (chip.w - PLACE_W) / 2.0,
-                    y: chip.y + (chip.h - PLACE_H) / 2.0,
-                    w: PLACE_W,
-                    h: PLACE_H,
-                },
-                label: ticket.label(),
-            });
-            continue;
-        }
         let told = said(&ticket.id);
         chips.push(Chip {
             id: ticket.id.clone(),
@@ -685,28 +660,19 @@ fn rail_item(
             session_id: ticket.latest_session().map(str::to_owned),
         });
     }
-    let arrows = layout
-        .arrows
+    // RAIL-204, RAIL-048: the Finished row's beads, done here or moved on,
+    // drawn as the phone draws a place.
+    let places = layout
+        .finished
         .iter()
-        .map(|arrow| {
-            let line = diagram::arrow_line(&arrow.corners);
-            let head = routes::head(&line, ARROW_HEAD);
-            let base = Point {
-                x: (head[1].x + head[2].x) / 2.0,
-                y: (head[1].y + head[2].y) / 2.0,
-            };
-            let last = line.len() - 1;
-            let shift = |q: Point| [rect.x + q.x, rect.y + q.y];
-            Arrow {
-                line: line
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &q)| shift(if i == last { base } else { q }))
-                    .collect(),
-                head: head.map(shift),
-                brain: arrow.brain,
-                width: ARROW_W,
-            }
+        .flat_map(|f| &f.beads)
+        .filter_map(|bead| {
+            let ticket = tickets.get(&bead.id)?;
+            Some(Place {
+                id: ticket.id.clone(),
+                rect: at(bead.rect),
+                label: ticket.label(),
+            })
         })
         .collect();
     Rail {
@@ -717,7 +683,7 @@ fn rail_item(
         footer: glance.and_then(|g| g.get("footer").cloned()),
         chips,
         places,
-        arrows,
+        arrows: Vec::new(),
     }
 }
 
@@ -1018,9 +984,9 @@ mod tests {
         assert_eq!((wide.x, wide.y, wide.zoom), (mac.x, mac.y, mac.zoom));
     }
 
-    /// RAIL-041…RAIL-047, MOB-180: a rail's chips sit where the Mac's
-    /// diagram puts them, saying what the Rails tab says, with the needs'
-    /// arrows between them; a sticker rides on its card (NOTEUI-033).
+    /// RAIL-041, RAIL-198, MOB-180: a rail's chips sit where the Mac's
+    /// stations put them, saying what the Rails tab says, with no arrows
+    /// between them (RAIL-047); a sticker rides on its card (NOTEUI-033).
     #[test]
     fn mob_202_rails_are_lanes_with_their_tickets() {
         let ticket = |id: &str, number: u32, needs: Value| {
@@ -1038,11 +1004,11 @@ mod tests {
         let rail = items.iter().find(|i| i["kind"] == "rail").unwrap();
         assert_eq!(
             rail["chips"][0]["rect"],
-            json!({ "x": 114.0, "y": 564.0, "w": 124.0, "h": 44.0 })
+            json!({ "x": 120.0, "y": 568.0, "w": 180.0, "h": 44.0 })
         );
-        assert_eq!(rail["chips"][1]["rect"]["y"], 648.0, "a row below what it needs");
+        assert_eq!(rail["chips"][1]["rect"]["y"], 622.0, "in Up next after what it needs");
         assert_eq!(rail["chips"][1]["state"], "Waiting for T-1");
-        assert_eq!(rail["arrows"].as_array().unwrap().len(), 1);
+        assert_eq!(rail["arrows"], json!([]));
         assert_eq!(rail["counts"], json!([{ "text": "2 waiting" }]));
         let sticker = items.iter().find(|i| i["id"] == "st").unwrap();
         assert_eq!(sticker["sticker"], true);

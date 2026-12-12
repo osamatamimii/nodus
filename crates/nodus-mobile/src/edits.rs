@@ -19,8 +19,8 @@ use nodus_board::geometry::{
 };
 use nodus_board::ink_draw::{self, HIT_PX, Pt};
 use nodus_board::notes::split_notes;
-use nodus_board::rails::diagram;
 use nodus_board::rails::order::Tickets;
+use nodus_board::rails::stations;
 use nodus_board::shapes::{self, SHAPE_MAX, SHAPE_MIN};
 use nodus_board::{NOTE_MAX_CHARS, clamp_note_size, clamp_size};
 use nodus_domain::{
@@ -221,14 +221,7 @@ impl Things {
         }
         let tickets = Tickets::new(&board.tickets);
         for rail in &board.rails {
-            let layout = diagram::layout_with(rail, &tickets, 0);
-            let rect = Rect {
-                x: rail.x,
-                y: rail.y,
-                w: rail.w,
-                h: diagram::drawn_height(rail, &layout),
-            };
-            all.push((rail.id.clone(), Kind::Rail, rect));
+            all.push((rail.id.clone(), Kind::Rail, stations::drawn_rect(rail, &tickets)));
         }
         for card in shown.iter().filter(|c| !c.node.archived) {
             let size = card_size(Some(&card.node));

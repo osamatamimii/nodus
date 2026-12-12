@@ -65,7 +65,7 @@ async fn rail_012_a_new_rail_goes_to_a_free_spot_with_the_next_name() {
     let first = rail(&f);
     assert_eq!(
         (first.name.as_str(), first.w, first.h, first.pace),
-        ("Rail", 286.0, 470.0, 2)
+        ("Rail", 424.0, 470.0, 2)
     );
     assert!(!intersects(first.rect(), card, 0.0), "clear of the card: {first:?}");
     let second = rail(&f);
@@ -393,7 +393,7 @@ async fn rail_033_clear_finished_takes_the_done_tickets_and_the_places() {
     let code = f.board.rail("p", &code.id).unwrap();
     assert_eq!(code.cleared, std::slice::from_ref(&moved.id));
     let tickets = f.board.rails_and_tickets("p").1;
-    let layout = nodus_board::rails::diagram::layout(&code, &nodus_board::rails::Tickets::new(&tickets));
+    let layout = nodus_board::rails::stations::layout(&code, &nodus_board::rails::Tickets::new(&tickets));
     assert_eq!(layout.slots.len(), 1, "only the waiting one is drawn");
 }
 
@@ -847,7 +847,7 @@ async fn ticket_027_a_ticket_dragged_to_another_rail_moves_there() {
     let (rails, tickets) = f.board.rails_and_tickets("p");
     let code_now = rails.iter().find(|r| r.id == code.id).unwrap();
     let places: Vec<String> =
-        nodus_board::rails::diagram::places(code_now, &nodus_board::rails::Tickets::new(&tickets))
+        nodus_board::rails::stations::places(code_now, &nodus_board::rails::Tickets::new(&tickets))
             .into_iter()
             .map(|t| t.id.clone())
             .collect();
@@ -899,8 +899,8 @@ async fn ticket_027_a_rails_one_session_lets_go_of_a_ticket_dragged_away() {
     assert_eq!((n.rail(), n.ticket()), (Some(code.id.clone()), None));
 }
 
-/// A rail's diagram and what it starts now, as the board has them.
-fn diagram_and_starts(f: &Fixture, rail_id: &str) -> (nodus_board::rails::diagram::Layout, Vec<String>) {
+/// A rail's stations and what it starts now, as the board has them.
+fn stations_and_starts(f: &Fixture, rail_id: &str) -> (nodus_board::rails::stations::Layout, Vec<String>) {
     let (rails, tickets) = f.board.rails_and_tickets("p");
     let rail = rails.iter().find(|r| r.id == rail_id).unwrap();
     let all = nodus_board::rails::Tickets::new(&tickets);
@@ -908,7 +908,7 @@ fn diagram_and_starts(f: &Fixture, rail_id: &str) -> (nodus_board::rails::diagra
         .into_iter()
         .map(|t| t.id.clone())
         .collect();
-    (nodus_board::rails::diagram::layout(rail, &all), starts)
+    (nodus_board::rails::stations::layout(rail, &all), starts)
 }
 
 #[tokio::test]
@@ -934,8 +934,12 @@ async fn ticket_030_a_ticket_dropped_on_open_board_leaves_the_rails() {
         t.reason = Some("Checks failed: the sync test".into());
         t.sessions = vec![A.into()];
     });
-    let (before, _) = diagram_and_starts(&f, &code.id);
-    assert_eq!(before.arrows.len(), 1, "a → b");
+    let (before, _) = stations_and_starts(&f, &code.id);
+    let index = |l: &nodus_board::rails::stations::Layout, id: &str| l.slot(id).map(|s| s.index);
+    assert!(
+        index(&before, &a.id) < index(&before, &b.id),
+        "b after a, which it needs"
+    );
     f.events.take();
 
     // TICKET-030: the same ticket, on no rail, its chip's top-left where it
@@ -954,10 +958,9 @@ async fn ticket_030_a_ticket_dropped_on_open_board_leaves_the_rails() {
             .take()
             .contains(&nodus_domain::Event::BoardChanged { project_id: "p".into() })
     );
-    // The rail drops it cleanly: no slot, no arrow to it, nothing to start.
-    let (after, starts) = diagram_and_starts(&f, &code.id);
+    // The rail drops it cleanly: no chip, nothing to start.
+    let (after, starts) = stations_and_starts(&f, &code.id);
     assert!(after.slot(&a.id).is_none());
-    assert!(after.arrows.is_empty());
     assert!(!starts.contains(&a.id));
     // TICKET-033: what needed it goes on without it, and keeps the need.
     assert!(starts.contains(&b.id));
@@ -974,8 +977,8 @@ async fn ticket_030_a_ticket_dropped_on_open_board_leaves_the_rails() {
 
     // RAIL-048: one done there leaves its place behind; a waiting one doesn't.
     f.board.ticket_to_board("p", &done.id, at).unwrap();
-    let (after, _) = diagram_and_starts(&f, &code.id);
-    assert_eq!(after.slot(&done.id).and_then(|s| s.moved_to.as_deref()), Some(""));
+    let (after, _) = stations_and_starts(&f, &code.id);
+    assert_eq!(after.bead(&done.id).and_then(|b| b.moved_to.as_deref()), Some(""));
 
     // Its idle session is stopped, as on a move to another rail; it keeps
     // its state, and doesn't run: no retry, no Mark done (TICKET-032).
@@ -1037,22 +1040,23 @@ async fn ticket_034_a_loose_ticket_dropped_on_a_rail_is_back_on_the_rails() {
             .take()
             .contains(&nodus_domain::Event::BoardChanged { project_id: "p".into() })
     );
-    let (layout, starts) = diagram_and_starts(&f, &review.id);
+    let (layout, starts) = stations_and_starts(&f, &review.id);
     let order: Vec<&str> = layout.slots.iter().map(|s| s.id.as_str()).collect();
     assert_eq!(order, [queued.id.as_str(), a.id.as_str()]);
     assert_eq!(starts, [queued.id.clone(), a.id.clone()]);
     // Back on a rail, it holds up what needs it again (RAIL-050).
-    let (_, code_starts) = diagram_and_starts(&f, &code.id);
+    let (_, code_starts) = stations_and_starts(&f, &code.id);
     assert!(!code_starts.contains(&b.id));
 
-    // Back onto the rail it came from, too: drawn there again, with its arrow.
+    // Back onto the rail it came from, too: drawn there again, before what
+    // needs it (RAIL-198).
     f.board
         .ticket_to_board("p", &a.id, Point { x: 900.0, y: 40.0 })
         .unwrap();
     f.board.move_ticket("p", &a.id, &code.id).unwrap();
-    let (layout, _) = diagram_and_starts(&f, &code.id);
-    assert!(layout.slot(&a.id).is_some());
-    assert_eq!(layout.arrows.len(), 1);
+    let (layout, _) = stations_and_starts(&f, &code.id);
+    let index = |id: &str| layout.slot(id).map(|s| s.index);
+    assert!(index(&a.id).is_some() && index(&a.id) < index(&b.id));
 }
 
 #[tokio::test]
@@ -1957,7 +1961,7 @@ async fn ticket_035_a_ticket_made_on_the_board_sits_loose_where_it_was_made() {
             .contains(&nodus_domain::Event::BoardChanged { project_id: "p".into() })
     );
     // TICKET-032: nothing starts it on its own.
-    let (layout, starts) = diagram_and_starts(&f, &code.id);
+    let (layout, starts) = stations_and_starts(&f, &code.id);
     assert!(layout.slot(&t.id).is_none() && !starts.contains(&t.id));
     // A title and a brief, and needs on the board, as any ticket's.
     let at = Point { x: 0.0, y: 0.0 };
