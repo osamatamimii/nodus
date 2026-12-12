@@ -337,6 +337,35 @@ async fn returns_nothing_for_an_empty_query() {
     assert!(f.search("   ").await.is_empty());
 }
 
+/// 18 SRV-254: a link in a session's or an agent's transcript's place is
+/// never followed, and someone else's file is never read.
+#[cfg(unix)]
+#[tokio::test]
+async fn searches_only_the_sessions_own_transcripts() {
+    let f = Fixture::new();
+    let secret = f.transcripts.home().join("github-app.pem");
+    let tool = f.tool("Bash", json!({ "command": "cat the private key" }));
+    f.write_file(&secret, &[f.prompt("the private key"), tool]);
+    let session = f.dir().join(format!("{DOCS}.jsonl"));
+    let agent = f.dir().join(AGENT).join("subagents").join("agent-a1.jsonl");
+    for file in [&session, &agent] {
+        fs::remove_file(file).unwrap();
+        std::os::unix::fs::symlink(&secret, file).unwrap();
+    }
+    assert!(f.search("private key").await.is_empty());
+    assert_eq!(ids(&f.search("redirect loops").await), [AUTH]);
+
+    let me = nodus_platform::files::owner_of(f.transcripts.home());
+    let others = nodus_transcripts::SearchIndex::new(me.map(|uid| uid + 1));
+    let home = f.transcripts.home();
+    assert!(
+        others
+            .search(home, &f.repo, &Fixture::targets(), "redirect loops")
+            .await
+            .is_empty()
+    );
+}
+
 #[test]
 fn splits_lowercases_and_dedupes_words_longest_first() {
     assert_eq!(query_terms("  Auth  middleware AUTH "), ["middleware", "auth"]);

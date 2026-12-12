@@ -16,6 +16,7 @@ use std::fs;
 use std::path::Path;
 
 use nodus_domain::BoardTalk;
+use nodus_platform::files::open_owned;
 use serde_json::Value;
 
 use crate::lines::Json;
@@ -205,8 +206,9 @@ pub struct Registry {
 }
 
 impl Registry {
-    /// `<home>/.claude/sessions/*.json`; empty when there's none.
-    pub fn read(home: &Path) -> Self {
+    /// `<home>/.claude/sessions/*.json`; empty when there's none. Only files
+    /// `owner` owns are read, never through a link (18 SRV-254).
+    pub fn read(home: &Path, owner: Option<u32>) -> Self {
         let mut registry = Self::default();
         let Ok(entries) = fs::read_dir(home.join(".claude").join("sessions")) else {
             return registry;
@@ -214,7 +216,8 @@ impl Registry {
         for entry in entries.flatten() {
             let path = entry.path();
             if path.extension().is_some_and(|e| e == "json")
-                && let Ok(text) = fs::read_to_string(&path)
+                && let Ok((file, _)) = open_owned(&path, owner)
+                && let Ok(text) = std::io::read_to_string(&file)
                 && let Ok(value) = serde_json::from_str::<Value>(&text)
             {
                 registry.add(&value);
@@ -467,6 +470,32 @@ mod tests {
             .map(|t| (t.id.as_str(), t.from.as_str(), t.to.as_str()))
             .collect();
         assert_eq!(got, vec![("m1", "a", "b"), ("m2", "a", "b"), ("m5", "b", "a")]);
+    }
+
+    /// 18 SRV-254: the registry's files are read only as the sessions' own,
+    /// never through a link.
+    #[cfg(unix)]
+    #[test]
+    fn reads_only_the_sessions_own_registry_files() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join(".claude").join("sessions");
+        fs::create_dir_all(&dir).unwrap();
+        let entry = json!({ "pid": 35016, "sessionId": "b", "name": "nodus-ae", "startedAt": 1000.0 });
+        fs::write(dir.join("35016.json"), entry.to_string()).unwrap();
+        let secret = home.path().join("claude-accounts.json");
+        fs::write(
+            &secret,
+            json!({ "pid": 1, "sessionId": "the server's", "name": "x" }).to_string(),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(&secret, dir.join("1.json")).unwrap();
+
+        let mut mine = Registry::default();
+        mine.add(&entry);
+        let me = nodus_platform::files::owner_of(home.path());
+        assert_eq!(Registry::read(home.path(), me), mine);
+        assert_eq!(Registry::read(home.path(), None), mine);
+        assert_eq!(Registry::read(home.path(), me.map(|uid| uid + 1)), Registry::default());
     }
 
     #[test]

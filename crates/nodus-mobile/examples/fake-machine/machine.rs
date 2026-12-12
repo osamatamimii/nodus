@@ -420,7 +420,7 @@ impl Fixtures {
         let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
         let path = self.dir.join("chats").join(format!("{}.jsonl", text("sessionId")));
         let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0);
-        let chunk = read_chunk(&path, text("file"), offset, CHAT_CHUNK_BYTES);
+        let chunk = read_chunk(&path, None, text("file"), offset, CHAT_CHUNK_BYTES);
         serde_json::to_value(chunk).unwrap_or(Value::Null)
     }
 

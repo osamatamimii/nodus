@@ -26,8 +26,9 @@ const SWITCH_WAITING: &str = "Claude is asking you something. Answer it, then sw
 /// Where the chat view reads a session from (CHAT-001).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChatSource {
-    /// Its transcript on this computer, followed with `ChatLog::refresh`.
-    File(std::path::PathBuf),
+    /// Its transcript on this computer, followed with `ChatLog::refresh`,
+    /// and who owns the transcripts (18 SRV-254).
+    File(std::path::PathBuf, Option<u32>),
     /// Its server, asked with [`SessionsApi::chat`] (SRV-166).
     Server,
 }
@@ -689,8 +690,9 @@ impl SessionsApi<'_> {
         if self.nodus.route_project(project_id).is_some() {
             return Some(ChatSource::Server);
         }
-        let file = self.nodus.inner.board.transcript_file(project_id, session_id).ok()?;
-        Some(ChatSource::File(file))
+        let board = &self.nodus.inner.board;
+        let file = board.transcript_file(project_id, session_id).ok()?;
+        Some(ChatSource::File(file, board.transcripts().owner()))
     }
 
     /// CHAT-029: whether a project's Claude cards can show their chat: a
@@ -731,10 +733,10 @@ impl SessionsApi<'_> {
             .board
             .transcript_file(project_id, session_id)
             .on(CHANNEL)?;
-        let file = file.to_owned();
+        let (file, owner) = (file.to_owned(), self.nodus.inner.board.transcripts().owner());
         Ok(self
             .nodus
-            .on_core(async move { read_chunk(&path, &file, offset, CHAT_CHUNK_BYTES) })
+            .on_core(async move { read_chunk(&path, owner, &file, offset, CHAT_CHUNK_BYTES) })
             .await)
     }
 
@@ -812,7 +814,8 @@ impl SessionsApi<'_> {
     }
 
     /// `session:agents` (SESS-164, HOST-198): every subagent the session has
-    /// started, oldest first.
+    /// started, oldest first. None for an id that isn't safe in a path
+    /// (SESS-008).
     pub async fn agents(&self, project_id: &str, session_id: &str) -> CommandResult<Vec<AgentInfo>> {
         if let Some(route) = self.nodus.route_project(project_id) {
             let (project_id, session_id) = (project_id.to_owned(), session_id.to_owned());
@@ -825,6 +828,9 @@ impl SessionsApi<'_> {
                     .store
                     .read(|state| state.project(project_id).cloned())
                     .on("session:agents")?;
+                if !nodus_transcripts::is_agent_id(session_id) {
+                    return Ok(Vec::new());
+                }
                 // SRV-125: a card in a worktree keeps its agents there.
                 let folder = inner.board.session_folder(&project, session_id);
                 let files = inner.board.transcripts().list_agent_files(&folder, session_id);

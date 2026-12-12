@@ -283,7 +283,7 @@ impl Board {
             .filter_map(|n| disk.get(&n.session_id).map(|f| (n.session_id.as_str(), &f.peers)))
             .collect();
         let talks = nodus_transcripts::peers::talks(&peers, || {
-            nodus_transcripts::peers::Registry::read(self.transcripts.home())
+            nodus_transcripts::peers::Registry::read(self.transcripts.home(), self.transcripts.owner())
         });
         // CONS-060: and the consultations going on now; CONS-080: those that
         // got an answer go into their consultants' logs, and each card shows

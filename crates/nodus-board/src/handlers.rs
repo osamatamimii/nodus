@@ -482,7 +482,11 @@ impl Board {
             .as_ref()
             .and_then(BoardNode::worktree)
             .map_or_else(|| project.repo_path.clone(), |w| w.path);
-        let meta = self.transcripts.session(&folder, session_id).map(|f| f.meta);
+        // SESS-008: only an id that's safe in a path names a transcript.
+        let meta = is_agent_id(session_id)
+            .then(|| self.transcripts.session(&folder, session_id))
+            .flatten()
+            .map(|f| f.meta);
         let title = [node.as_ref().and_then(|n| n.title.clone()), meta.map(|m| m.title)]
             .into_iter()
             .flatten()
@@ -556,7 +560,11 @@ impl Board {
         for (session_id, node_title) in session_ids.iter().zip(titles) {
             let folder = self.session_folder(&project, session_id);
             let file = self.transcripts.transcript_path(&folder, session_id);
-            let meta = self.transcripts.read_session(session_id, &file).map(|f| f.meta);
+            // SESS-008: an id that isn't safe in a path has no conversation.
+            let meta = is_agent_id(session_id)
+                .then(|| self.transcripts.read_session(session_id, &file))
+                .flatten()
+                .map(|f| f.meta);
             // SESS-166
             let title = [node_title, meta.as_ref().map(|m| m.title.clone())]
                 .into_iter()
@@ -612,7 +620,11 @@ impl Board {
     }
 
     /// `session:transcript`: the conversation, for the preview (SESS-162).
+    /// The id ends up in a path, so only a safe one is read (SESS-008).
     pub fn transcript(&self, project_id: &str, session_id: &str) -> Result<Vec<TranscriptMessage>, BoardError> {
+        if !is_agent_id(session_id) {
+            return Err(BoardError::NotOnBoard);
+        }
         let project = self.project(project_id)?;
         let folder = self.session_folder(&project, session_id);
         Ok(self.transcripts.transcript(&folder, session_id)?)
@@ -657,6 +669,7 @@ impl Board {
         let project = self.project(project_id)?;
         let folder = self.session_folder(&project, session_id);
         let dir = self.transcripts.subagents_dir(&folder, session_id);
-        Ok(read_transcript(&dir.join(format!("agent-{agent_id}.jsonl")), true)?)
+        let file = dir.join(format!("agent-{agent_id}.jsonl"));
+        Ok(read_transcript(&file, self.transcripts.owner(), true)?)
     }
 }

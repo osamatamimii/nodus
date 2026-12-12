@@ -63,6 +63,11 @@ pub use watch::{OnChange, Watcher};
 /// What the app has read of the transcripts under one home folder.
 pub struct Transcripts {
     home: PathBuf,
+    /// Who owns the home: only their files are read from it. On a server,
+    /// `serve` runs as `nodus` and the sessions as `nodus-run`, who could
+    /// put a link to one of `nodus`'s files where a transcript goes
+    /// (18 SRV-254).
+    owner: Option<u32>,
     meta: Arc<MetaCache>,
     edits: EditCache,
     search: SearchIndex,
@@ -70,14 +75,17 @@ pub struct Transcripts {
 }
 
 impl Transcripts {
-    /// The transcripts under `home`/.claude/projects.
+    /// The transcripts under `home`/.claude/projects, read only as the
+    /// files of whoever owns `home`.
     pub fn new(home: PathBuf) -> Self {
+        let owner = nodus_platform::files::owner_of(&home);
         Self {
             home,
-            meta: Arc::new(MetaCache::new()),
-            edits: EditCache::new(),
-            search: SearchIndex::new(),
-            consulting: Consulting::default(),
+            owner,
+            meta: Arc::new(MetaCache::new(owner)),
+            edits: EditCache::new(owner),
+            search: SearchIndex::new(owner),
+            consulting: Consulting::new(owner),
         }
     }
 
@@ -88,6 +96,11 @@ impl Transcripts {
 
     pub fn home(&self) -> &Path {
         &self.home
+    }
+
+    /// Whose files are read: the home's owner, where files have owners.
+    pub fn owner(&self) -> Option<u32> {
+        self.owner
     }
 
     /// The metadata cache, shared with the [`Watcher`].
@@ -135,7 +148,7 @@ impl Transcripts {
         if let Some(found) = self.read_session(session_id, &file) {
             return Ok(Some(found));
         }
-        match std::fs::metadata(&file) {
+        match std::fs::symlink_metadata(&file) {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(err) => Err(err),
             Ok(_) => Err(std::io::Error::new(
@@ -181,7 +194,7 @@ impl Transcripts {
 
     /// A session's conversation, for the preview (SESS-162).
     pub fn transcript(&self, repo_path: &str, session_id: &str) -> Result<Vec<TranscriptMessage>, ReadError> {
-        read_transcript(&self.transcript_path(repo_path, session_id), false)
+        read_transcript(&self.transcript_path(repo_path, session_id), self.owner, false)
     }
 
     /// The board's sessions that hold every word of the query, best first.

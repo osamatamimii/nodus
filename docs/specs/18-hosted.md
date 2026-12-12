@@ -317,6 +317,7 @@ Sessions on a server run on Claude accounts its members add, from `claude setup-
   - The wire's `PROTOCOL` went from 1 to 2 with this, so servers and apps update together (SRV-027).
 - **SRV-145** **View commands** run through the host as `nodus-run` in the main checkout, with SRV-141's environment and no Claude token. Any member can allow or turn down one, the view records who allowed it (`approvedBy`), and the audit log gets a line either way (SRV-210).
 - **SRV-146** **The board tools on a server** are answered by `serve` as `nodus`. `create_project` makes no folder and no project there: it answers `Projects on a Nodus server come from GitHub: ask a member to add the repository with Add from GitHub`.
+- **SRV-254** **What sessions write is read as theirs** (after 1.0.63). `serve` reads transcripts, subagents' transcripts and meta files, and Claude Code's `~/.claude/sessions` registry from `nodus-run`'s home, which any session can change. It opens each one as SRV-123 opens a setup log: only a regular file the home's owner owns, without following a link at its end or waiting on a pipe. So a session that puts a link to one of `nodus`'s files (the App key, `claude-accounts.json`) where its transcript goes gets nothing back through `session:chat`, `session:transcript`, search, the card or a fork. That reads as no transcript, or as one that can't be opened. Every call that puts a session or agent id in a path refuses one that isn't safe there (03 SESS-008): `session:chat`, `session:transcript` and `session:agent-transcript` with `That session is no longer on the board` or `Not an agent of this session`, `session:agents` with no agents, and `session:summarize` with `This session has no conversation yet`. A Mac reads its own transcripts the same way, as its user's.
 
 ## 10 · The app's side
 
@@ -544,7 +545,7 @@ Built after 1.0.50: the server and the wire in T-126, the app's side (SRV-199) i
 
 It can't:
 - read the GitHub App key, `claude-accounts.json`, the members, devices, session key or audit log;
-- run anything as `nodus` (SRV-005, SRV-013), or make `serve` read its files through a link (SRV-123, SRV-163);
+- run anything as `nodus` (SRV-005, SRV-013), or make `serve` read its files through a link (SRV-123, SRV-163, SRV-254);
 - learn a member's device token by answering at the server's address (SRV-030);
 - add a member or a device;
 - change the server binary or `serve`'s state.

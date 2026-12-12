@@ -179,22 +179,8 @@ impl Hosted {
             jobs: std::sync::Mutex::default(),
             preparing: std::sync::Mutex::default(),
             writers: crate::prompts::Writers::default(),
-            sessions_owner: owner_of(home),
+            sessions_owner: nodus_platform::files::owner_of(home),
         }
-    }
-}
-
-/// Who owns a file or folder, where files have owners.
-fn owner_of(path: &Path) -> Option<u32> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        std::fs::metadata(path).ok().map(|meta| meta.uid())
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        None
     }
 }
 
@@ -284,28 +270,7 @@ async fn setup_line(log: &Path, owner: Option<u32>) -> String {
 /// following a link at its end.
 fn read_tail(path: &Path, owner: Option<u32>, max: u64) -> std::io::Result<String> {
     use std::io::{Read, Seek, SeekFrom};
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let mut file = options.open(path)?;
-    let meta = file.metadata()?;
-    let refused = || std::io::Error::other("not the sessions' own file");
-    if !meta.is_file() {
-        return Err(refused());
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if owner.is_some_and(|owner| meta.uid() != owner) {
-            return Err(refused());
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = owner;
+    let (mut file, meta) = nodus_platform::files::open_owned(path, owner)?;
     file.seek(SeekFrom::Start(meta.len().saturating_sub(max)))?;
     let mut bytes = Vec::new();
     file.take(max).read_to_end(&mut bytes)?;
@@ -1165,7 +1130,7 @@ mod tests {
     #[tokio::test]
     async fn reads_only_the_end_of_a_setup_log_the_sessions_own() {
         let dir = tempfile::tempdir().unwrap();
-        let me = owner_of(dir.path());
+        let me = nodus_platform::files::owner_of(dir.path());
         let log = dir.path().join("abcd1234.log");
         let long = "x".repeat(10_000);
         std::fs::write(&log, format!("{long}\nInstalling…\nDone\n")).unwrap();

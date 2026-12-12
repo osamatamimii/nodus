@@ -5,7 +5,7 @@
 //! the file has grown only the new bytes are read.
 
 use std::collections::HashMap;
-use std::fs::{self, File};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -13,6 +13,7 @@ use indexmap::IndexMap;
 use nodus_domain::SessionMeta;
 use nodus_domain::js::{self, utf16_len};
 use nodus_domain::json::number_to_string;
+use nodus_platform::files::open_owned;
 use serde_json::Value;
 
 use crate::lines::{Json, read_lines};
@@ -233,19 +234,26 @@ impl ParseState {
 #[derive(Debug, Default)]
 pub struct MetaCache {
     files: Mutex<HashMap<PathBuf, ParseState>>,
+    /// Whose transcripts are read: no one else's (18 SRV-254).
+    owner: Option<u32>,
 }
 
 impl MetaCache {
-    pub fn new() -> Self {
-        Self::default()
+    /// Reads only transcripts `owner` owns, when there's one.
+    pub fn new(owner: Option<u32>) -> Self {
+        Self {
+            files: Mutex::default(),
+            owner,
+        }
     }
 
     /// The session's metadata, read from what's new in its transcript since
-    /// last time; none when the file can't be read (SESS-039…049).
+    /// last time; none when the file can't be read (SESS-039…049), as a
+    /// link in its place or someone else's file can't (18 SRV-254).
     pub fn read_session(&self, session_id: &str, file: &Path) -> Option<DiscoveredSession> {
         let mut files = self.lock();
         // SESS-043: gone, so forgotten.
-        let Ok(stat) = fs::metadata(file) else {
+        let Ok(stat) = fs::symlink_metadata(file) else {
             files.remove(file);
             return None;
         };
@@ -260,7 +268,7 @@ impl MetaCache {
             return Some(cached.discovered(session_id, file));
         }
         // SESS-043: there but unreadable, so what was read before.
-        let Ok(fd) = File::open(file) else {
+        let Ok((fd, _)) = open_owned(file, self.owner) else {
             return cached.map(|c| c.discovered(session_id, file));
         };
         // SESS-040: append-only growth.
@@ -350,7 +358,7 @@ mod tests {
     }
 
     fn read(file: &Path) -> DiscoveredSession {
-        MetaCache::new().read_session(ID, file).unwrap()
+        MetaCache::new(None).read_session(ID, file).unwrap()
     }
 
     #[test]
@@ -522,7 +530,7 @@ mod tests {
         let dir = tempfile::TempDir::new().unwrap();
         let file = dir.path().join("t.jsonl");
         write_lines(&file, &[prompt("first", 1), reply("one", "m1", 2)]);
-        let cache = MetaCache::new();
+        let cache = MetaCache::new(None);
         let before = cache.read_session(ID, &file).unwrap();
         assert_eq!(before.meta.message_count, 2);
         // A line written in two parts is read once it's whole.
@@ -533,7 +541,7 @@ mod tests {
         append(&file, tail);
         append(&file, &format!("{}\n", prompt("second", 4)));
         let grown = cache.read_session(ID, &file).unwrap();
-        assert_eq!(grown, MetaCache::new().read_session(ID, &file).unwrap());
+        assert_eq!(grown, MetaCache::new(None).read_session(ID, &file).unwrap());
         assert_eq!(grown.meta.message_count, 4);
         assert_eq!(grown.meta.last_prompt.as_deref(), Some("second"));
     }
@@ -543,11 +551,32 @@ mod tests {
         let dir = tempfile::TempDir::new().unwrap();
         let file = dir.path().join("t.jsonl");
         write_lines(&file, &[prompt("p", 1)]);
-        let cache = MetaCache::new();
+        let cache = MetaCache::new(None);
         assert!(cache.read_session(ID, &file).is_some());
         fs::remove_file(&file).unwrap();
         assert!(cache.read_session(ID, &file).is_none());
         assert!(cache.lock().is_empty());
+    }
+
+    /// 18 SRV-254: a link in a transcript's place is never followed, and
+    /// someone else's file is never read.
+    #[cfg(unix)]
+    #[test]
+    fn reads_only_the_sessions_own_transcripts() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let file = dir.path().join(format!("{ID}.jsonl"));
+        write_lines(&file, &[prompt("mine", 1)]);
+        let me = nodus_platform::files::owner_of(&file);
+        let found = MetaCache::new(me).read_session(ID, &file).unwrap();
+        assert_eq!(found.meta.first_prompt.as_deref(), Some("mine"));
+        assert!(MetaCache::new(me.map(|uid| uid + 1)).read_session(ID, &file).is_none());
+
+        let secret = dir.path().join("secret.jsonl");
+        write_lines(&secret, &[prompt("the server's", 1)]);
+        fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(&secret, &file).unwrap();
+        assert!(MetaCache::new(me).read_session(ID, &file).is_none());
+        assert!(MetaCache::new(None).read_session(ID, &file).is_none());
     }
 
     #[test]

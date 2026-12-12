@@ -15,9 +15,12 @@
 //! - [`app`]: the app's id, packaged or not, the machine, the bundle.
 //! - [`spell`]: the system spell checker, for text fields' underlines.
 //! - [`listeners`]: servers sessions started, and stopping one.
+//! - [`files`]: reading a file another user can put in place, as a server
+//!   reads what its sessions write.
 
 pub mod app;
 pub mod env;
+pub mod files;
 pub mod instance;
 pub mod listeners;
 pub mod notify;

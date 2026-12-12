@@ -1,10 +1,11 @@
 //! A transcript's conversation, for the archived card's preview and the agent
 //! viewer (`readTranscript`).
 
-use std::fs::{self, File};
+use std::fs;
 use std::path::Path;
 
 use nodus_domain::{MessageRole, TranscriptMessage};
+use nodus_platform::files::open_owned;
 use serde_json::Value;
 
 use crate::lines::read_lines;
@@ -24,14 +25,16 @@ pub struct ReadError(pub String);
 
 /// The conversation in a transcript. `agent` reads a subagent's transcript:
 /// its lines are all sidechain lines, its prompts come from the session, and
-/// each tool call keeps what it acted on (SESS-053…062).
-pub fn read_transcript(file: &Path, agent: bool) -> Result<Vec<TranscriptMessage>, ReadError> {
+/// each tool call keeps what it acted on (SESS-053…062). A link in its place,
+/// or a file the sessions' user (`owner`) doesn't own, can't be opened
+/// (18 SRV-254).
+pub fn read_transcript(file: &Path, owner: Option<u32>, agent: bool) -> Result<Vec<TranscriptMessage>, ReadError> {
     // SESS-053
-    let Ok(stat) = fs::metadata(file) else {
+    if fs::symlink_metadata(file).is_err() {
         return Ok(Vec::new());
-    };
+    }
+    let (fd, stat) = open_owned(file, owner).map_err(|err| ReadError(fs_message(&err, "open", file)))?;
     let size = stat.len();
-    let fd = File::open(file).map_err(|err| ReadError(fs_message(&err, "open", file)))?;
 
     let mut messages: Vec<TranscriptMessage> = Vec::new();
     // The assistant turn being added to, as an index into `messages`.
@@ -178,7 +181,7 @@ mod tests {
 
     #[test]
     fn reads_a_missing_transcript_as_empty() {
-        assert_eq!(read_transcript(Path::new("/nowhere/t.jsonl"), false), Ok(vec![]));
+        assert_eq!(read_transcript(Path::new("/nowhere/t.jsonl"), None, false), Ok(vec![]));
     }
 
     #[test]
@@ -201,7 +204,7 @@ mod tests {
             assistant(json!([text("Five")]), None, 9),
             user(json!("Thanks"), 10),
         ]);
-        let messages = read_transcript(file.path(), false).unwrap();
+        let messages = read_transcript(file.path(), None, false).unwrap();
         assert_eq!(messages.len(), 3);
         assert_eq!(messages[0].text, "Fix it");
         assert_eq!(messages[0].timestamp, 1000.0);
@@ -249,7 +252,7 @@ mod tests {
             )),
             json!({ "type": "user", "timestamp": "nope", "isSidechain": true, "message": { "content": "Bare" } }),
         ]);
-        let messages = read_transcript(file.path(), true).unwrap();
+        let messages = read_transcript(file.path(), None, true).unwrap();
         let summary: Vec<(&str, Option<usize>, Option<bool>)> = messages
             .iter()
             .map(|m| (m.text.as_str(), m.calls.as_ref().map(Vec::len), m.notice))
@@ -279,7 +282,7 @@ mod tests {
     fn keeps_the_last_500_messages() {
         let lines: Vec<Value> = (0..600).map(|i| user(json!(format!("p{i}")), 1)).collect();
         let file = write(&lines);
-        let messages = read_transcript(file.path(), false).unwrap();
+        let messages = read_transcript(file.path(), None, false).unwrap();
         assert_eq!(messages.len(), 500);
         assert_eq!(messages[0].text, "p100");
     }
@@ -291,13 +294,35 @@ mod tests {
         let file = write(&[user(json!("p"), 1)]);
         fs::set_permissions(file.path(), fs::Permissions::from_mode(0o000)).unwrap();
         // Root reads anything.
-        if File::open(file.path()).is_ok() {
+        if fs::File::open(file.path()).is_ok() {
             return;
         }
-        let err = read_transcript(file.path(), false).unwrap_err();
+        let err = read_transcript(file.path(), None, false).unwrap_err();
         assert_eq!(
             err.0,
             format!("EACCES: permission denied, open '{}'", file.path().display())
         );
+    }
+
+    /// 18 SRV-254: never a link in the transcript's place, nor someone
+    /// else's file.
+    #[cfg(unix)]
+    #[test]
+    fn reads_only_the_sessions_own_transcript() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("s.jsonl");
+        fs::write(&file, format!("{}\n", user(json!("mine"), 1))).unwrap();
+        let me = nodus_platform::files::owner_of(&file);
+        let messages = read_transcript(&file, me, false).unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].text, "mine");
+        assert!(read_transcript(&file, me.map(|uid| uid + 1), false).is_err());
+
+        let secret = dir.path().join("secret.jsonl");
+        fs::write(&secret, format!("{}\n", user(json!("the server's"), 1))).unwrap();
+        let link = dir.path().join("link.jsonl");
+        std::os::unix::fs::symlink(&secret, &link).unwrap();
+        assert!(read_transcript(&link, me, false).is_err());
+        assert!(read_transcript(&link, None, true).is_err());
     }
 }

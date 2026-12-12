@@ -10,6 +10,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+use nodus_platform::files::open_owned;
 use serde_json::{Map, Value, json};
 
 use crate::nodeerr::fs_message;
@@ -34,15 +35,18 @@ pub enum ForkError {
 /// `uuid` (the session's mode, title, costs) come along as they are. Every
 /// `sessionId` of `from_session` becomes `new_session`, and each message
 /// records where it came from in `forkedFrom`, as `/branch` does. The file
-/// appears whole: it's written beside `to` first, then moved there.
+/// appears whole: it's written beside `to` first, then moved there. `from`
+/// is read only when `owner` owns it, if there's one, and never through a
+/// link in its place (18 SRV-254).
 pub fn fork_transcript(
     from: &Path,
+    owner: Option<u32>,
     from_session: &str,
     at: &str,
     to: &Path,
     new_session: &str,
 ) -> Result<(), ForkError> {
-    let text = match fs::read_to_string(from) {
+    let text = match open_owned(from, owner).and_then(|(file, _)| io::read_to_string(&file)) {
         Ok(text) => text,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Err(ForkError::NoTranscript),
         Err(err) => return Err(ForkError::Write(fs_message(&err, "open", from))),
@@ -160,7 +164,7 @@ mod tests {
             ],
         );
         let to = dir.path().join(format!("{NEW}.jsonl"));
-        fork_transcript(&from, FROM, "a2", &to, NEW).unwrap();
+        fork_transcript(&from, None, FROM, "a2", &to, NEW).unwrap();
         let lines = read(&to);
         assert_eq!(uuids(&lines), ["u1", "a1", "a2"]);
         assert_eq!(lines.len(), 4, "the mode comes along, the later title doesn't");
@@ -198,7 +202,7 @@ mod tests {
             ],
         );
         let to = dir.path().join(format!("{NEW}.jsonl"));
-        fork_transcript(&from, FROM, "a2", &to, NEW).unwrap();
+        fork_transcript(&from, None, FROM, "a2", &to, NEW).unwrap();
         assert_eq!(uuids(&read(&to)), ["u1", "a1", "c1", "u2", "a2"]);
     }
 
@@ -217,7 +221,7 @@ mod tests {
         text.push_str(r#"{"type":"assistant","uuid":"a"#);
         fs::write(&from, text).unwrap();
         let to = dir.path().join(format!("{NEW}.jsonl"));
-        fork_transcript(&from, FROM, "a1", &to, NEW).unwrap();
+        fork_transcript(&from, None, FROM, "a1", &to, NEW).unwrap();
         assert_eq!(uuids(&read(&to)), ["u1", "a1"]);
     }
 
@@ -227,16 +231,39 @@ mod tests {
         let to = dir.path().join(format!("{NEW}.jsonl"));
         let missing = dir.path().join("missing.jsonl");
         assert_eq!(
-            fork_transcript(&missing, FROM, "a1", &to, NEW),
+            fork_transcript(&missing, None, FROM, "a1", &to, NEW),
             Err(ForkError::NoTranscript)
         );
         let from = write(dir.path(), &[msg("user", "u1", None)]);
-        let err = fork_transcript(&from, FROM, "nope", &to, NEW).unwrap_err();
+        let err = fork_transcript(&from, None, FROM, "nope", &to, NEW).unwrap_err();
         assert_eq!(err, ForkError::NoMessage);
         assert_eq!(
             err.to_string(),
             "That message isn’t in the session’s conversation any more"
         );
+        assert!(!to.exists());
+    }
+
+    /// 18 SRV-254: a link in the transcript's place, or someone else's
+    /// file, is never copied.
+    #[cfg(unix)]
+    #[test]
+    fn copies_only_the_sessions_own_transcript() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = write(dir.path(), &[msg("user", "u1", None)]);
+        let to = dir.path().join(format!("{NEW}.jsonl"));
+        let me = nodus_platform::files::owner_of(&from);
+        assert!(fork_transcript(&from, me.map(|uid| uid + 1), FROM, "u1", &to, NEW).is_err());
+        assert!(!to.exists());
+        fork_transcript(&from, me, FROM, "u1", &to, NEW).unwrap();
+        assert_eq!(uuids(&read(&to)), ["u1"]);
+
+        let secret = dir.path().join("secret.jsonl");
+        fs::rename(&from, &secret).unwrap();
+        std::os::unix::fs::symlink(&secret, &from).unwrap();
+        fs::remove_file(&to).unwrap();
+        assert!(fork_transcript(&from, me, FROM, "u1", &to, NEW).is_err());
+        assert!(fork_transcript(&from, None, FROM, "u1", &to, NEW).is_err());
         assert!(!to.exists());
     }
 }

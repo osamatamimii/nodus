@@ -63,11 +63,12 @@ impl Copy {
 
     /// Reads what its transcript gained; true when that was anything. A
     /// transcript that was replaced is read again from the start (CHAT-003).
-    pub fn read(&mut self) -> bool {
+    /// Only one `owner` owns, when there's one (18 SRV-254).
+    pub fn read(&mut self, owner: Option<u32>) -> bool {
         let Some(path) = &self.path else {
             return false;
         };
-        let chunk = read_chunk(path, &self.file, self.offset, u64::MAX);
+        let chunk = read_chunk(path, owner, &self.file, self.offset, u64::MAX);
         if chunk.restart {
             self.partial.clear();
             self.answers.clear();

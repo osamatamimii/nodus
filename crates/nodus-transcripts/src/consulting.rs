@@ -25,6 +25,8 @@ struct Read {
 #[derive(Default)]
 pub struct Consulting {
     logs: Mutex<HashMap<PathBuf, Read>>,
+    /// Whose transcripts are read: no one else's (18 SRV-254).
+    owner: Option<u32>,
 }
 
 /// What a session's chat says of its consultations, as last read.
@@ -49,13 +51,21 @@ pub struct Answered {
 }
 
 impl Consulting {
+    /// Reads only transcripts `owner` owns, when there's one.
+    pub fn new(owner: Option<u32>) -> Self {
+        Self {
+            logs: Mutex::default(),
+            owner,
+        }
+    }
+
     /// The consultations of the session with this transcript, read on from
     /// where the last read left off. Only asked of a session whose process
     /// is running: a copy never works on without it.
     pub fn now(&self, transcript: &Path) -> Consults {
         let mut logs = self.logs.lock().unwrap_or_else(PoisonError::into_inner);
         let read = logs.entry(transcript.to_owned()).or_insert_with(|| Read {
-            log: ChatLog::new(transcript.to_owned()),
+            log: ChatLog::new(transcript.to_owned(), self.owner),
             told: HashMap::new(),
         });
         read.log.refresh();

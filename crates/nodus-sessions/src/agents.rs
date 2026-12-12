@@ -18,11 +18,13 @@
 //! `isTaskNotification`, `timeOf`, `truncate`) are nodus-transcripts'.
 
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File};
+use std::fs;
+use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use nodus_domain::{AgentInfo, SessionCard, SessionKind, SessionStatus};
+use nodus_platform::files::{open_owned, owner_of};
 use nodus_transcripts::paths::mtime_ms;
 use nodus_transcripts::{
     Json, assistant_parts, describe_tool_use, is_task_notification, message_text, read_lines, time_of, truncate,
@@ -72,6 +74,8 @@ pub struct Agents {
 struct Shared {
     /// `~/.claude/projects/`, with the separator: only transcripts under it can have pending work.
     projects_root: String,
+    /// Who owns the home: only their files are read (18 SRV-254).
+    owner: Option<u32>,
     clock: Arc<dyn Clock>,
     metas: Mutex<HashMap<PathBuf, MetaState>>,
     parses: Mutex<HashMap<PathBuf, AgentParse>>,
@@ -109,11 +113,14 @@ struct Step {
 impl Agents {
     /// Agents of sessions whose transcripts are under `home`'s
     /// `.claude/projects`, timing replies without a timestamp by `clock`.
+    /// Their files are read only as `home`'s owner's, never through a link
+    /// in their place (18 SRV-254).
     pub fn new(home: &Path, clock: Arc<dyn Clock>) -> Self {
         let root = home.join(".claude").join("projects");
         Self {
             shared: Arc::new(Shared {
                 projects_root: format!("{}{}", root.to_string_lossy(), std::path::MAIN_SEPARATOR),
+                owner: owner_of(home),
                 clock,
                 metas: Mutex::default(),
                 parses: Mutex::default(),
@@ -221,7 +228,7 @@ impl Agents {
     /// what was read before; a missing one is forgotten.
     fn read_meta(&self, file: &Path) -> Option<MetaState> {
         let mut metas = lock(&self.shared.metas);
-        let Ok(stat) = fs::metadata(file) else {
+        let Ok(stat) = fs::symlink_metadata(file) else {
             metas.remove(file);
             return None;
         };
@@ -232,7 +239,11 @@ impl Agents {
         {
             return Some(cached.clone());
         }
-        let parsed = fs::read(file)
+        let parsed = open_owned(file, self.shared.owner)
+            .and_then(|(mut file, _)| {
+                let mut bytes = Vec::new();
+                file.read_to_end(&mut bytes).map(|_| bytes)
+            })
             .ok()
             .and_then(|bytes| nodus_domain::json::from_str::<Value>(&String::from_utf8_lossy(&bytes)).ok());
         let Some(meta) = parsed else {
@@ -253,7 +264,7 @@ impl Agents {
     /// from where it stopped; anything else starts over.
     fn parse(&self, file: &Path) -> Option<AgentParse> {
         let mut parses = lock(&self.shared.parses);
-        let Ok(stat) = fs::metadata(file) else {
+        let Ok(stat) = fs::symlink_metadata(file) else {
             parses.remove(file);
             return None;
         };
@@ -265,7 +276,7 @@ impl Agents {
         {
             return Some(cached.clone());
         }
-        let Ok(handle) = File::open(file) else {
+        let Ok((handle, _)) = open_owned(file, self.shared.owner) else {
             return cached.cloned();
         };
         let mut s = match cached {

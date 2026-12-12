@@ -141,6 +141,43 @@ async fn an_agent_of_a_session_that_isnt_running_is_done() {
     );
 }
 
+/// 18 SRV-254: a link in an agent's transcript's or meta file's place is
+/// never followed.
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn an_agents_files_are_never_read_through_a_link() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = subagents_dir(home.path(), "S");
+    fs::create_dir_all(&dir).unwrap();
+    let tool = json!({"type": "assistant", "timestamp": "2025-06-01T10:00:01.000Z", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "ls"}}]}});
+    let meta = json!({"agentType": "Explore", "description": "Look around"}).to_string();
+    let (secret, secret_meta) = (home.path().join("secret.jsonl"), home.path().join("secret.json"));
+    fs::write(&secret, format!("{tool}\n")).unwrap();
+    fs::write(&secret_meta, &meta).unwrap();
+    for (agent, linked) in [("a1", false), ("b1", true)] {
+        fs::write(dir.join(format!("agent-{agent}.jsonl")), format!("{tool}\n")).unwrap();
+        let meta_file = dir.join(format!("agent-{agent}.meta.json"));
+        if linked {
+            std::os::unix::fs::symlink(&secret_meta, meta_file).unwrap();
+        } else {
+            fs::write(meta_file, &meta).unwrap();
+        }
+    }
+    std::os::unix::fs::symlink(&secret, dir.join("agent-c1.jsonl")).unwrap();
+    let clock = Arc::new(TokioClock::starting_at(0.0));
+    let agents = Agents::new(home.path(), clock.clone());
+    let machine = StatusMachine::new(Arc::new(common::Log::default()), clock, |_: &str| false);
+    let found = agents.read_agents(&machine, "S", &list_agent_files(&dir));
+    let read: Vec<(&str, &str, Option<&str>)> = found
+        .iter()
+        .map(|a| (a.agent_id.as_str(), a.description.as_str(), a.tool.as_deref()))
+        .collect();
+    assert_eq!(
+        read,
+        [("a1", "Look around", Some("Bash")), ("b1", "Agent", Some("Bash"))]
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_line_longer_than_a_chunk_is_read_whole() {
     // HOST-185: a single line over 4 MiB widens the read until it fits.

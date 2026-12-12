@@ -6,10 +6,11 @@
 //! whole; only lines that can name a file or a failed call are parsed.
 
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use nodus_platform::files::open_owned;
 use serde_json::Value;
 
 use crate::lines::{Json, read_lines};
@@ -90,19 +91,26 @@ impl FileEdits {
 #[derive(Debug, Default)]
 pub struct EditCache {
     files: Mutex<HashMap<PathBuf, FileEdits>>,
+    /// Whose transcripts are read: no one else's (18 SRV-254).
+    owner: Option<u32>,
 }
 
 impl EditCache {
-    pub fn new() -> Self {
-        Self::default()
+    /// Reads only transcripts `owner` owns, when there's one.
+    pub fn new(owner: Option<u32>) -> Self {
+        Self {
+            files: Mutex::default(),
+            owner,
+        }
     }
 
     /// The files the transcript's calls changed, as Claude named them (absolute
     /// paths), first changed first. Read from where it was left off; none when
-    /// the file isn't there.
+    /// the file isn't there, nor through a link in its place or from someone
+    /// else's file (18 SRV-254).
     pub fn edited(&self, file: &Path) -> Vec<String> {
         let mut files = self.lock();
-        let Ok(stat) = fs::metadata(file) else {
+        let Ok(stat) = fs::symlink_metadata(file) else {
             files.remove(file);
             return Vec::new();
         };
@@ -114,7 +122,7 @@ impl EditCache {
         {
             return cached.files();
         }
-        let Ok(fd) = File::open(file) else {
+        let Ok((fd, _)) = open_owned(file, self.owner) else {
             return cached.map(|c| c.files()).unwrap_or_default();
         };
         let keep: &dyn Fn(&str) -> bool = &may_matter;
@@ -230,7 +238,7 @@ mod tests {
                 edit("f", "MultiEdit", &json!({"file_path": "/r/src/a.rs", "edits": []})),
             ],
         );
-        let cache = EditCache::new();
+        let cache = EditCache::new(None);
         assert_eq!(cache.edited(&file), ["/r/src/a.rs", "/r/new.md", "/r/n.ipynb"]);
         // ...until one on the same file works; what's appended is read on its own.
         append(
@@ -249,6 +257,26 @@ mod tests {
         fs::remove_file(&file).unwrap();
         assert!(cache.edited(&file).is_empty());
         assert!(cache.files.lock().unwrap().is_empty());
+    }
+
+    /// 18 SRV-254: a link in a transcript's place is never followed, and
+    /// someone else's file is never read.
+    #[cfg(unix)]
+    #[test]
+    fn reads_only_the_sessions_own_transcripts() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let file = dir.path().join("s.jsonl");
+        append(&file, &[edit("a", "Write", &json!({"file_path": "/r/mine.rs"}))]);
+        let me = nodus_platform::files::owner_of(&file);
+        assert_eq!(EditCache::new(me).edited(&file), ["/r/mine.rs"]);
+        assert!(EditCache::new(me.map(|uid| uid + 1)).edited(&file).is_empty());
+
+        let secret = dir.path().join("secret.jsonl");
+        append(&secret, &[edit("b", "Write", &json!({"file_path": "/srv/nodus/key"}))]);
+        fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(&secret, &file).unwrap();
+        assert!(EditCache::new(me).edited(&file).is_empty());
+        assert!(EditCache::new(None).edited(&file).is_empty());
     }
 
     #[test]

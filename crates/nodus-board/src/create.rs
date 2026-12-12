@@ -275,6 +275,7 @@ impl Board {
         let file = self.transcripts.transcript_path(&folder, session_id);
         nodus_transcripts::fork_transcript(
             &self.transcripts.transcript_path(&folder, &from.session_id),
+            self.transcripts.owner(),
             &from.session_id,
             &from.message_id,
             &file,

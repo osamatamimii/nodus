@@ -1427,6 +1427,79 @@ async fn a_server_card_continues_by_itself_after_a_dropped_connection() {
     server.stop();
 }
 
+/// 18 SRV-254: a session can put a link to one of the server's own files
+/// where its transcript goes. `serve` never reads through it, and refuses a
+/// session or agent id that isn't safe in a path (SESS-008), even one that
+/// leads back to the card's own files.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_server_reads_no_transcript_through_a_link() {
+    let world = World::new();
+    let server = world.serve();
+    let bare = world.bare_repo("shop");
+    world.add_project(&bare).await;
+    let app = world.app().await;
+    let mut heard = Heard::new(app.subscribe());
+    let added = within(app.servers().add(&world.url(), TOKEN)).await.unwrap();
+    heard.server_went(&added.id, ServerState::Connected, WAIT).await;
+    let theirs = within(app.servers().projects(&added.id)).await.unwrap();
+    let project = within(app.servers().link(&added.id, &theirs[0].id)).await.unwrap();
+    within(app.board().load(&project.id)).await.unwrap();
+    let card = within(app.sessions().create(&project.id, &CreateSessionOptions::default()))
+        .await
+        .unwrap();
+    let (id, sessions) = (card.node.session_id.clone(), app.sessions());
+
+    let folder = server_board(&world, &project.id).await.project.repo_path;
+    let transcript = nodus_transcripts::transcript_path(&world.root().join("home"), &folder, &id);
+    let dir = transcript.parent().unwrap().to_owned();
+    std::fs::create_dir_all(&dir).unwrap();
+    let line = |text: &str| {
+        format!(
+            "{}\n",
+            json!({ "type": "user", "message": { "role": "user", "content": text } })
+        )
+    };
+    let secret = world.root().join("github-app.pem");
+    std::fs::write(&secret, line("-----BEGIN RSA PRIVATE KEY-----")).unwrap();
+    std::os::unix::fs::symlink(&secret, &transcript).unwrap();
+    let chunk = within(sessions.chat(&project.id, &id, "", 0)).await.unwrap();
+    assert_eq!((chunk.text.as_str(), chunk.offset), ("", 0));
+    assert!(within(sessions.transcript(&project.id, &id)).await.is_err());
+
+    // Its own transcript, and its agent's, are read.
+    std::fs::remove_file(&transcript).unwrap();
+    std::fs::write(&transcript, line("look")).unwrap();
+    let agents = dir.join(&id).join("subagents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(agents.join("agent-a1.jsonl"), line("go")).unwrap();
+    let chunk = within(sessions.chat(&project.id, &id, "", 0)).await.unwrap();
+    assert!(chunk.text.contains("look"), "{chunk:?}");
+    let said = within(sessions.transcript(&project.id, &id)).await.unwrap();
+    assert_eq!(said.len(), 1);
+    assert_eq!(said[0].text, "look");
+    let found = within(sessions.agents(&project.id, &id)).await.unwrap();
+    assert_eq!(found.len(), 1);
+
+    // Not through an id that isn't one, though it names the same files.
+    let around = format!("../{}/{id}", dir.file_name().unwrap().to_string_lossy());
+    for bad in [around.as_str(), "../x", "a/b", ""] {
+        assert!(within(sessions.chat(&project.id, bad, "", 0)).await.is_err(), "{bad}");
+        assert!(within(sessions.transcript(&project.id, bad)).await.is_err(), "{bad}");
+        assert!(
+            within(sessions.agents(&project.id, bad)).await.unwrap().is_empty(),
+            "{bad}"
+        );
+        let agent = within(sessions.agent_transcript(&project.id, bad, "a1")).await;
+        assert!(agent.is_err(), "{bad}");
+        let agent = within(sessions.agent_transcript(&project.id, &id, bad)).await;
+        assert!(agent.is_err(), "{bad}");
+    }
+
+    app.shutdown();
+    server.stop();
+}
+
 /// SRV-166, SRV-167: a server card's chat is read from its transcript on
 /// the server, through `session:chat`, and its queue is the server's.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

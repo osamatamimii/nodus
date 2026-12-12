@@ -82,6 +82,8 @@ pub struct ChatLog {
     /// The transcript on this computer; none for one read elsewhere and fed
     /// in (a session on a server, SRV-166).
     path: Option<PathBuf>,
+    /// Whose transcripts are read: no one else's (18 SRV-254).
+    owner: Option<u32>,
     /// The file the last read was from ([`ChatChunk::file`]).
     file: String,
     /// Where the next read starts.
@@ -104,20 +106,23 @@ pub struct ChatLog {
 }
 
 impl ChatLog {
-    /// A chat of the transcript at `file`, read on the first [`Self::refresh`].
-    pub fn new(file: PathBuf) -> Self {
-        Self::with(Some(file))
+    /// A chat of the transcript at `file`, read on the first [`Self::refresh`]
+    /// when `owner` owns it, if there's one, and never through a link in its
+    /// place (18 SRV-254).
+    pub fn new(file: PathBuf, owner: Option<u32>) -> Self {
+        Self::with(Some(file), owner)
     }
 
     /// A chat of a transcript read elsewhere, whose reads come to
     /// [`Self::feed`] (SRV-166).
     pub fn fed() -> Self {
-        Self::with(None)
+        Self::with(None, None)
     }
 
-    fn with(path: Option<PathBuf>) -> Self {
+    fn with(path: Option<PathBuf>, owner: Option<u32>) -> Self {
         Self {
             path,
+            owner,
             file: String::new(),
             offset: 0,
             partial: String::new(),
@@ -141,7 +146,7 @@ impl ChatLog {
         let Some(path) = &self.path else {
             return false;
         };
-        let chunk = read_chunk(path, &self.file, self.offset, u64::MAX);
+        let chunk = read_chunk(path, self.owner, &self.file, self.offset, u64::MAX);
         let changed = self.feed(chunk);
         self.read_copies() || changed
     }
@@ -161,7 +166,7 @@ impl ChatLog {
         if chunk.restart {
             *self = Self {
                 version: self.version + 1,
-                ..Self::with(self.path.take())
+                ..Self::with(self.path.take(), self.owner)
             };
         }
         self.file = chunk.file;
@@ -706,7 +711,7 @@ impl ChatLog {
         let before = self.version;
         let mut answers = Vec::new();
         for copy in self.copies.values_mut() {
-            let read = copy.read();
+            let read = copy.read(self.owner);
             if !(read || std::mem::take(&mut copy.dirty)) {
                 continue;
             }
@@ -1060,7 +1065,7 @@ mod tests {
     #[test]
     fn cons_032_a_consultation_in_two_rounds_is_one_block() {
         let t = Transcript::new();
-        let mut log = ChatLog::new(t.path.clone());
+        let mut log = ChatLog::new(t.path.clone(), None);
         t.add(&[
             user("u1", &json!("Write the profiles sheet's empty state")),
             agent_call(
@@ -1148,7 +1153,7 @@ mod tests {
         assert!(consult.rounds.iter().all(|r| !r.stopped && r.failed.is_none()));
 
         // Read again from the start, it's the same chat.
-        let mut again = ChatLog::new(t.path.clone());
+        let mut again = ChatLog::new(t.path.clone(), None);
         again.refresh();
         assert_eq!(again.entries(), log.entries());
     }
@@ -1156,7 +1161,7 @@ mod tests {
     #[test]
     fn cons_034_a_round_after_other_rows_starts_its_own_block() {
         let t = Transcript::new();
-        let mut log = ChatLog::new(t.path.clone());
+        let mut log = ChatLog::new(t.path.clone(), None);
         t.add(&[
             agent_call("a1", "c1", "nodus:consult-ux", "Button or text?"),
             launched("r1", "c1", COPY),
@@ -1195,7 +1200,7 @@ mod tests {
     #[test]
     fn cons_030_other_agent_calls_stay_tool_lines() {
         let t = Transcript::new();
-        let mut log = ChatLog::new(t.path.clone());
+        let mut log = ChatLog::new(t.path.clone(), None);
         t.add(&[
             agent_call("a1", "c1", "Explore", "Find the toast"),
             launched("r1", "c1", COPY),
@@ -1218,7 +1223,7 @@ mod tests {
     #[test]
     fn cons_036_a_consultation_that_failed_or_stopped() {
         let t = Transcript::new();
-        let mut log = ChatLog::new(t.path.clone());
+        let mut log = ChatLog::new(t.path.clone(), None);
         t.add(&[
             agent_call("a1", "c1", "nodus:consult-ux", "Button or text?"),
             result(
@@ -1248,7 +1253,7 @@ mod tests {
     #[test]
     fn cons_033_a_foreground_consultation_answers_in_its_result() {
         let t = Transcript::new();
-        let mut log = ChatLog::new(t.path.clone());
+        let mut log = ChatLog::new(t.path.clone(), None);
         let mut answered = user(
             "r1",
             &json!([{ "type": "tool_result", "tool_use_id": "c1", "content": [
@@ -1269,7 +1274,7 @@ mod tests {
 
     #[test]
     fn chat_001_a_missing_transcript_is_an_empty_chat() {
-        let mut log = ChatLog::new(PathBuf::from("/nonexistent/x.jsonl"));
+        let mut log = ChatLog::new(PathBuf::from("/nonexistent/x.jsonl"), None);
         assert!(!log.refresh());
         assert!(log.entries().is_empty());
     }
@@ -1277,7 +1282,7 @@ mod tests {
     #[test]
     fn reads_prompts_words_and_tool_lines_as_they_arrive() {
         let t = Transcript::new();
-        let mut log = ChatLog::new(t.path.clone());
+        let mut log = ChatLog::new(t.path.clone(), None);
         t.add(&[
             user("u1", &json!("Why is the build slow?")),
             assistant("a1", &json!({ "type": "thinking", "thinking": "hm" })),
@@ -1310,7 +1315,7 @@ mod tests {
     #[test]
     fn a_partly_written_line_waits_for_its_newline() {
         let t = Transcript::new();
-        let mut log = ChatLog::new(t.path.clone());
+        let mut log = ChatLog::new(t.path.clone(), None);
         let line = user("u1", &json!("hello")).to_string();
         fs::write(&t.path, &line[..10]).unwrap();
         assert!(!log.refresh());
@@ -1322,7 +1327,7 @@ mod tests {
     #[test]
     fn fenced_visuals_and_questions_come_out_of_the_words() {
         let t = Transcript::new();
-        let mut log = ChatLog::new(t.path.clone());
+        let mut log = ChatLog::new(t.path.clone(), None);
         let text = "Here it is:\n\n```visual\n{\"mark\": \"bar\"}\n```\n\nAnd a question:\n\n```questions\n{\"title\": \"Pick\", \"questions\": []}\n```\n";
         t.add(&[assistant("a1", &json!({ "type": "text", "text": text }))]);
         log.refresh();
@@ -1333,7 +1338,7 @@ mod tests {
     #[test]
     fn board_tools_show_what_they_show_and_answers_mark_them() {
         let t = Transcript::new();
-        let mut log = ChatLog::new(t.path.clone());
+        let mut log = ChatLog::new(t.path.clone(), None);
         t.add(&[
             assistant("a1", &json!({ "type": "tool_use", "id": "v1", "name": "mcp__nodus__show_visual", "input": { "visual": { "mark": "line" } } }),
             ),
@@ -1374,7 +1379,7 @@ mod tests {
     #[test]
     fn a_show_the_board_turned_down_is_a_failed_line() {
         let t = Transcript::new();
-        let mut log = ChatLog::new(t.path.clone());
+        let mut log = ChatLog::new(t.path.clone(), None);
         t.add(&[
             assistant("a1", &json!({ "type": "tool_use", "id": "v1", "name": "mcp__nodus__show_visual", "input": { "visual": {} } }),
             ),
@@ -1389,7 +1394,7 @@ mod tests {
     #[test]
     fn a_queued_prompt_is_the_users_and_meta_lines_are_not() {
         let t = Transcript::new();
-        let mut log = ChatLog::new(t.path.clone());
+        let mut log = ChatLog::new(t.path.clone(), None);
         let mut queued = user(
             "u1",
             &json!(format!(
@@ -1409,7 +1414,7 @@ mod tests {
     #[test]
     fn chat_016_the_api_error_a_turn_ended_on() {
         let t = Transcript::new();
-        let mut log = ChatLog::new(t.path.clone());
+        let mut log = ChatLog::new(t.path.clone(), None);
         let failed = |uuid: &str, error: &str, text: &str| {
             let mut line = assistant(uuid, &json!({ "type": "text", "text": text }));
             line["isApiErrorMessage"] = json!(true);
@@ -1449,7 +1454,7 @@ mod tests {
     #[test]
     fn chat_050_what_the_user_sent_while_claude_worked_is_theirs() {
         let t = Transcript::new();
-        let mut log = ChatLog::new(t.path.clone());
+        let mut log = ChatLog::new(t.path.clone(), None);
         let queued = |uuid: &str, attachment: Value| json!({ "type": "attachment", "uuid": uuid, "timestamp": "2026-11-14T10:00:02Z", "attachment": attachment });
         t.add(&[
             user("u1", &json!("fix the tests")),
@@ -1487,7 +1492,7 @@ mod tests {
     #[test]
     fn sidechain_lines_and_noise_stay_out() {
         let t = Transcript::new();
-        let mut log = ChatLog::new(t.path.clone());
+        let mut log = ChatLog::new(t.path.clone(), None);
         let mut side = assistant("a1", &json!({ "type": "text", "text": "agent words" }));
         side["isSidechain"] = json!(true);
         t.add(&[side, user("u1", &json!("<system-reminder>x</system-reminder>"))]);
@@ -1498,7 +1503,7 @@ mod tests {
     #[test]
     fn a_replaced_transcript_is_read_again() {
         let t = Transcript::new();
-        let mut log = ChatLog::new(t.path.clone());
+        let mut log = ChatLog::new(t.path.clone(), None);
         t.add(&[user("u1", &json!("one")), user("u2", &json!("two"))]);
         log.refresh();
         fs::write(&t.path, format!("{}\n", user("u3", &json!("three")))).unwrap();
@@ -1512,7 +1517,7 @@ mod tests {
         let mut changed = false;
         loop {
             let (file, offset) = log.at();
-            let chunk = read_chunk(path, &file, offset, limit);
+            let chunk = read_chunk(path, None, &file, offset, limit);
             let more = chunk.more;
             changed |= log.feed(chunk);
             if !more {
@@ -1541,7 +1546,7 @@ mod tests {
         t.add(&[result("u2", "t1", "ok", false)]);
         assert!(follow(&mut log, &t.path, 64));
         assert!(matches!(&log.entries()[1], ChatEntry::Tool { done: true, .. }));
-        let mut local = ChatLog::new(t.path.clone());
+        let mut local = ChatLog::new(t.path.clone(), None);
         local.refresh();
         assert_eq!(local.entries(), log.entries());
 
@@ -1574,7 +1579,7 @@ mod tests {
         let mut reads = 0;
         loop {
             let (file, offset) = log.at();
-            let chunk = read_chunk(&t.path, &file, offset, CHAT_CHUNK_BYTES);
+            let chunk = read_chunk(&t.path, None, &file, offset, CHAT_CHUNK_BYTES);
             assert!(chunk.text.len() as u64 <= CHAT_CHUNK_BYTES);
             reads += 1;
             let more = chunk.more;
@@ -1592,7 +1597,7 @@ mod tests {
     #[test]
     fn chat_043_the_skills_claude_code_lists_are_kept_and_added_to() {
         let t = Transcript::new();
-        let mut log = ChatLog::new(t.path.clone());
+        let mut log = ChatLog::new(t.path.clone(), None);
         let listing = |names: &[&str], content: &str, initial: bool| {
             json!({ "type": "attachment", "uuid": "x", "attachment": {
                 "type": "skill_listing", "names": names, "content": content, "isInitial": initial,

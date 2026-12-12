@@ -368,7 +368,7 @@ impl ChatView {
         let remote = source == Some(ChatSource::Server);
         let log = source.map(|source| {
             Arc::new(Mutex::new(match source {
-                ChatSource::File(file) => ChatLog::new(file),
+                ChatSource::File(file, owner) => ChatLog::new(file, owner),
                 ChatSource::Server => ChatLog::fed(),
             }))
         });

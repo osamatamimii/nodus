@@ -4406,7 +4406,6 @@ version = "1.0.63"
 dependencies = [
  "chrono",
  "indexmap",
- "libc",
  "nodus-actions",
  "nodus-board",
  "nodus-capture",

@@ -7,6 +7,7 @@ use std::fs::{self, File};
 use std::path::Path;
 
 use nodus_domain::ChatChunk;
+use nodus_platform::files::open_owned;
 
 use crate::lines::read_range;
 
@@ -28,24 +29,26 @@ const SCAN: u64 = 64 * 1024;
 /// at most `limit` bytes of it.
 ///
 /// - CHAT-001: no file yet is no text.
+/// - 18 SRV-254: nor is a link in its place, or a file the sessions' user
+///   (`owner`) doesn't own.
 /// - CHAT-002: a first read of a long transcript starts at its last 16 MiB,
 ///   from the first whole line there; only whole lines are given, so a line
 ///   still being written waits for its newline. A line longer than `limit`
 ///   goes in pieces, cut between characters.
 /// - CHAT-003: another file under the name, or one that shrank, is read
 ///   again from the start, and the chunk says `restart`.
-pub fn read_chunk(path: &Path, file: &str, offset: u64, limit: u64) -> ChatChunk {
-    read_chunk_within(path, file, offset, limit, CHAT_MAX_BYTES)
+pub fn read_chunk(path: &Path, owner: Option<u32>, file: &str, offset: u64, limit: u64) -> ChatChunk {
+    read_chunk_within(path, owner, file, offset, limit, CHAT_MAX_BYTES)
 }
 
 /// [`read_chunk`], opening a long transcript at its last `tail` bytes.
-fn read_chunk_within(path: &Path, file: &str, offset: u64, limit: u64, tail: u64) -> ChatChunk {
+fn read_chunk_within(path: &Path, owner: Option<u32>, file: &str, offset: u64, limit: u64, tail: u64) -> ChatChunk {
     let unchanged = ChatChunk {
         file: file.to_owned(),
         offset,
         ..ChatChunk::default()
     };
-    let Ok(stat) = fs::metadata(path) else {
+    let Ok((fd, stat)) = open_owned(path, owner) else {
         return unchanged;
     };
     let id = file_id(&stat);
@@ -62,9 +65,6 @@ fn read_chunk_within(path: &Path, file: &str, offset: u64, limit: u64, tail: u64
     if size == from {
         return chunk;
     }
-    let Ok(fd) = File::open(path) else {
-        return unchanged;
-    };
     let start = if from == 0 && size > tail {
         match first_line_from(&fd, size - tail, size) {
             Some(start) => start,
@@ -158,18 +158,18 @@ mod tests {
         let dir = tempfile::TempDir::new().unwrap();
         let path = dir.path().join("s.jsonl");
         // CHAT-001
-        assert_eq!(read_chunk(&path, "", 0, 100), ChatChunk::default());
+        assert_eq!(read_chunk(&path, None, "", 0, 100), ChatChunk::default());
         append(&path, "{\"a\":1}\n{\"b\":");
-        let first = read_chunk(&path, "", 0, 100);
+        let first = read_chunk(&path, None, "", 0, 100);
         assert_eq!((first.text.as_str(), first.offset), ("{\"a\":1}\n", 8));
         assert!(!first.restart && !first.more);
         #[cfg(unix)]
         assert!(!first.file.is_empty());
         // Nothing more till the line ends.
-        let same = read_chunk(&path, &first.file, first.offset, 100);
+        let same = read_chunk(&path, None, &first.file, first.offset, 100);
         assert_eq!((same.text.as_str(), same.offset), ("", 8));
         append(&path, "2}\n");
-        let next = read_chunk(&path, &first.file, first.offset, 100);
+        let next = read_chunk(&path, None, &first.file, first.offset, 100);
         assert_eq!((next.text.as_str(), next.offset), ("{\"b\":2}\n", 16));
     }
 
@@ -178,9 +178,9 @@ mod tests {
         let dir = tempfile::TempDir::new().unwrap();
         let path = dir.path().join("s.jsonl");
         append(&path, "{\"a\":1}\n{\"b\":2}\n{\"c\":3}\n");
-        let one = read_chunk(&path, "", 0, 12);
+        let one = read_chunk(&path, None, "", 0, 12);
         assert_eq!((one.text.as_str(), one.offset, one.more), ("{\"a\":1}\n", 8, true));
-        let two = read_chunk(&path, &one.file, one.offset, 100);
+        let two = read_chunk(&path, None, &one.file, one.offset, 100);
         assert_eq!((two.text.as_str(), two.more), ("{\"b\":2}\n{\"c\":3}\n", false));
         // A line longer than a read, cut between characters.
         let path = dir.path().join("long.jsonl");
@@ -188,7 +188,7 @@ mod tests {
         let mut text = String::new();
         let (mut file, mut offset) = (String::new(), 0);
         loop {
-            let chunk = read_chunk(&path, &file, offset, 4);
+            let chunk = read_chunk(&path, None, &file, offset, 4);
             assert!(chunk.text.len() <= 4 && !chunk.text.contains('\u{fffd}'), "{chunk:?}");
             text.push_str(&chunk.text);
             (file, offset) = (chunk.file, chunk.offset);
@@ -205,13 +205,13 @@ mod tests {
         let path = dir.path().join("s.jsonl");
         append(&path, "{\"n\":1}\n{\"n\":2}\n{\"n\":3}\n");
         // The tail starts mid-line: from the next whole one.
-        let chunk = read_chunk_within(&path, "", 0, 100, 12);
+        let chunk = read_chunk_within(&path, None, "", 0, 100, 12);
         assert_eq!(chunk.text, "{\"n\":3}\n");
         // It starts on a line's first byte: that line is whole.
-        let chunk = read_chunk_within(&path, "", 0, 100, 16);
+        let chunk = read_chunk_within(&path, None, "", 0, 100, 16);
         assert_eq!(chunk.text, "{\"n\":2}\n{\"n\":3}\n");
         // Read on from there, the tail doesn't count.
-        let on = read_chunk_within(&path, &chunk.file, chunk.offset, 100, 4);
+        let on = read_chunk_within(&path, None, &chunk.file, chunk.offset, 100, 4);
         assert_eq!((on.text.as_str(), on.offset), ("", 24));
     }
 
@@ -220,9 +220,9 @@ mod tests {
         let dir = tempfile::TempDir::new().unwrap();
         let path = dir.path().join("s.jsonl");
         append(&path, "{\"a\":1}\n{\"b\":2}\n");
-        let first = read_chunk(&path, "", 0, 100);
+        let first = read_chunk(&path, None, "", 0, 100);
         fs::write(&path, "{\"c\":3}\n").unwrap();
-        let shrunk = read_chunk(&path, &first.file, first.offset, 100);
+        let shrunk = read_chunk(&path, None, &first.file, first.offset, 100);
         assert!(shrunk.restart);
         assert_eq!((shrunk.text.as_str(), shrunk.offset), ("{\"c\":3}\n", 8));
         // Another file in its place, longer than what was read.
@@ -231,10 +231,34 @@ mod tests {
             let other = dir.path().join("other.jsonl");
             append(&other, "{\"d\":4}\n{\"e\":5}\n{\"f\":6}\n");
             fs::rename(&other, &path).unwrap();
-            let replaced = read_chunk(&path, &shrunk.file, shrunk.offset, 100);
+            let replaced = read_chunk(&path, None, &shrunk.file, shrunk.offset, 100);
             assert!(replaced.restart && replaced.file != shrunk.file);
             assert_eq!(replaced.offset, 24);
         }
+    }
+
+    /// 18 SRV-254: a session can put a link to one of the server's own
+    /// files where its transcript goes. It reads as no transcript, as does
+    /// a file someone else owns.
+    #[cfg(unix)]
+    #[test]
+    fn reads_only_the_sessions_own_transcript() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("s.jsonl");
+        append(&path, "{\"a\":1}\n");
+        let me = nodus_platform::files::owner_of(&path);
+        assert_eq!(read_chunk(&path, me, "", 0, 100).text, "{\"a\":1}\n");
+        assert_eq!(
+            read_chunk(&path, me.map(|uid| uid + 1), "", 0, 100),
+            ChatChunk::default()
+        );
+
+        let secret = dir.path().join("github-app.pem");
+        append(&secret, "-----BEGIN PRIVATE KEY-----\n");
+        fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(&secret, &path).unwrap();
+        assert_eq!(read_chunk(&path, me, "", 0, 100), ChatChunk::default());
+        assert_eq!(read_chunk(&path, None, "", 0, 100), ChatChunk::default());
     }
 
     #[test]

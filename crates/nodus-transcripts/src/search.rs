@@ -11,12 +11,13 @@
 //! which the window also uses to highlight matches.
 
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use nodus_domain::js::{self, utf16_len};
 use nodus_domain::{SearchSnippet, SearchSnippetKind, SessionSearchHit};
+use nodus_platform::files::open_owned;
 use regex::Regex;
 use serde_json::Value;
 
@@ -225,11 +226,17 @@ fn line_docs(line: &Json, agent: bool, roots: &[String], out: &mut Vec<Doc>) {
 #[derive(Debug, Default)]
 pub struct SearchIndex {
     files: Mutex<HashMap<PathBuf, FileIndex>>,
+    /// Whose transcripts are read: no one else's (18 SRV-254).
+    owner: Option<u32>,
 }
 
 impl SearchIndex {
-    pub fn new() -> Self {
-        Self::default()
+    /// Reads only transcripts `owner` owns, when there's one.
+    pub fn new(owner: Option<u32>) -> Self {
+        Self {
+            files: Mutex::default(),
+            owner,
+        }
     }
 
     /// Lets go of what's been read.
@@ -248,7 +255,7 @@ impl SearchIndex {
         let Some(cached) = files.get(file) else {
             return true;
         };
-        match fs::metadata(file) {
+        match fs::symlink_metadata(file) {
             Ok(stat) => stat.len() != cached.size || mtime_ms(&stat) != cached.mtime_ms,
             Err(_) => false,
         }
@@ -344,7 +351,7 @@ impl SearchIndex {
         }
         let mut index = self.lock();
         for (file, agent) in files {
-            index_file(&mut index, file, *agent, roots);
+            index_file(&mut index, file, self.owner, *agent, roots);
         }
         let mut hits: Vec<Scored<'_>> = Vec::new();
         for (file, _) in files {
@@ -412,9 +419,10 @@ impl SearchIndex {
 }
 
 /// A transcript's searchable text, read from where it was left off when the
-/// file has grown (SESS-187).
-fn index_file(index: &mut HashMap<PathBuf, FileIndex>, file: &Path, agent: bool, roots: &[String]) {
-    let Ok(stat) = fs::metadata(file) else {
+/// file has grown (SESS-187). Only a file `owner` owns, never through a link
+/// in its place (18 SRV-254).
+fn index_file(index: &mut HashMap<PathBuf, FileIndex>, file: &Path, owner: Option<u32>, agent: bool, roots: &[String]) {
+    let Ok(stat) = fs::symlink_metadata(file) else {
         index.remove(file);
         return;
     };
@@ -427,7 +435,7 @@ fn index_file(index: &mut HashMap<PathBuf, FileIndex>, file: &Path, agent: bool,
         return;
     }
     // One that can't be opened keeps what was read before.
-    let Ok(fd) = File::open(file) else {
+    let Ok((fd, _)) = open_owned(file, owner) else {
         return;
     };
     let grown = index.get(file).is_some_and(|cached| size > cached.size);

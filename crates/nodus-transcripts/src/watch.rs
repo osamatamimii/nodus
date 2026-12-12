@@ -295,7 +295,7 @@ mod tests {
             };
             let watcher = Watcher::with_attach(
                 home.path().to_owned(),
-                Arc::new(MetaCache::new()),
+                Arc::new(MetaCache::new(None)),
                 tokio::runtime::Handle::current(),
                 attach,
             );
@@ -463,7 +463,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let watcher = Watcher::new(
             home.path().to_owned(),
-            Arc::new(MetaCache::new()),
+            Arc::new(MetaCache::new(None)),
             tokio::runtime::Handle::current(),
         );
         let (tx, mut rx) = unbounded_channel();

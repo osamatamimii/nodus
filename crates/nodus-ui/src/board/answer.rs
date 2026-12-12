@@ -530,10 +530,10 @@ impl BoardCanvas {
             return;
         };
         let nodus = self.state.read(cx).nodus.clone();
-        let Some(ChatSource::File(file)) = nodus.sessions().chat_source(&self.project_id, &session) else {
+        let Some(ChatSource::File(file, owner)) = nodus.sessions().chat_source(&self.project_id, &session) else {
             return;
         };
-        let log = Arc::new(Mutex::new(ChatLog::new(file)));
+        let log = Arc::new(Mutex::new(ChatLog::new(file, owner)));
         let poll = cx.spawn(async move |this, cx| {
             loop {
                 let reading = Arc::clone(&log);
