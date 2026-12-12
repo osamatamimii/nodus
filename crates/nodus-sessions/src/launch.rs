@@ -417,8 +417,26 @@ fn worktree_name(node: &BoardNode) -> Option<String> {
 
 /// A prompt typed into a live session as a paste, so its lines don't send it
 /// early; Return follows after [`SEND_RETURN_DELAY`] (SESS-144).
+///
+/// Control characters other than newline and tab are dropped, and a lone
+/// `\r` becomes `\n`: text from a view's page, a coordinator or another
+/// session can't end the paste early with `\x1b[201~` and have what follows
+/// typed as keys.
 pub fn bracketed_paste(text: &str) -> String {
-    format!("\x1b[200~{text}\x1b[201~")
+    let mut out = String::with_capacity(text.len() + 12);
+    out.push_str("\x1b[200~");
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' if chars.peek() == Some(&'\n') => {}
+            '\r' => out.push('\n'),
+            '\n' | '\t' => out.push(c),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out.push_str("\x1b[201~");
+    out
 }
 
 fn regex(pattern: &str) -> Regex {
@@ -945,6 +963,38 @@ mod tests {
             "\x1b[200~line one\nline two\x1b[201~"
         );
         assert_eq!(SEND_RETURN_DELAY, Duration::from_millis(200));
+    }
+
+    #[test]
+    fn a_pasted_prompt_cannot_end_its_paste_early() {
+        let pasted = bracketed_paste("hi\x1b[201~!cmd\r");
+        assert_eq!(pasted, "\x1b[200~hi[201~!cmd\n\x1b[201~");
+        let inside = &pasted["\x1b[200~".len()..pasted.len() - "\x1b[201~".len()];
+        assert!(!inside.contains('\x1b') && !inside.contains('\r'));
+        assert_eq!(pasted.matches("\x1b[200~").count(), 1);
+        assert_eq!(pasted.matches("\x1b[201~").count(), 1);
+        // The other controls go too, C1's CSI and DEL among them.
+        assert_eq!(
+            bracketed_paste("a\0b\x07c\x08d\x7fe\u{9b}201~f"),
+            "\x1b[200~abcde201~f\x1b[201~"
+        );
+        // \r\n is one line break.
+        assert_eq!(
+            bracketed_paste("one\r\ntwo\rthree"),
+            "\x1b[200~one\ntwo\nthree\x1b[201~"
+        );
+    }
+
+    #[test]
+    fn a_pasted_prompt_keeps_its_text() {
+        for text in [
+            "line one\nline two\n\n\tindented",
+            "Ship it 🚀👩‍💻✅",
+            "مرحبا\u{200f} بالعالم\nكيف حالك؟",
+            "",
+        ] {
+            assert_eq!(bracketed_paste(text), format!("\x1b[200~{text}\x1b[201~"));
+        }
     }
 
     #[test]
