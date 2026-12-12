@@ -223,6 +223,10 @@ fn checks_json(checks: &RailChecks) -> Value {
     if checks.ci {
         out.insert("ci".into(), json!(true));
     }
+    // CHECK-145: Claude hears that the user hasn't allowed them yet.
+    if checks.waiting() {
+        out.insert("waiting_for_the_user".into(), json!(true));
+    }
     Value::Object(out)
 }
 

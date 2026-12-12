@@ -42,6 +42,7 @@ fn drafted_checks(lines: &[&str], ci: bool) -> RailChecks {
         before: Some("npm ci".into()),
         ci,
         from: Some("package.json".into()),
+        before_waiting: false,
         extra: Map::new(),
     }
 }
@@ -586,12 +587,13 @@ async fn check_083_a_draft_gives_rails_their_checks() {
         (checks.before.as_deref(), checks.ci, checks.from.as_deref()),
         (Some("npm ci"), true, Some("package.json"))
     );
+    // CHECK-141: they're Claude's, so its commands and Before line wait.
+    assert!(checks.before_waiting && checks.list.iter().all(|c| c.waiting));
     // Review has none; Merge has its own.
     assert_eq!(setup.made[0].checks, None);
-    assert_eq!(
-        setup.made[1].checks.as_ref().unwrap().list[0].text,
-        "npm run release:check"
-    );
+    let merge = setup.made[1].checks.as_ref().unwrap();
+    assert_eq!(merge.list[0].text, "npm run release:check");
+    assert!(merge.list[0].waiting);
     assert!(
         setup
             .change

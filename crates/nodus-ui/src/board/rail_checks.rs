@@ -4,8 +4,10 @@
 //! (CHECK-101…CHECK-104), `Add checks` (CHECK-106), Claude's look in the
 //! footer while Claude works on them (CHECK-107), and Claude's checks
 //! landing: an answer of `rails:draft-checks` or `rails:change-checks`, or
-//! `ev:rail-setup-fixed` (CHECK-087, CHECK-088). The header and footer are
-//! drawn in `cards/rail.rs`, the chip's ring and bar in `cards/ticket.rs`.
+//! `ev:rail-setup-fixed` (CHECK-087, CHECK-088). The menu asks the user to
+//! allow the commands Claude wrote before they first run (CHECK-143). The
+//! header and footer are drawn in `cards/rail.rs`, the chip's ring and bar
+//! in `cards/ticket.rs`.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -31,6 +33,7 @@ use super::overlays::add_bar::CanvasBox;
 use super::overlays::ink::edges::BAR_ROW;
 use super::rail_grow::step;
 use super::rail_lane::{FIELD_MAX, focus_soon};
+use crate::components::button::button;
 use crate::components::frosted::frosted;
 use crate::components::icon::{Icon, icon};
 use crate::components::tooltip::native_tooltip_within;
@@ -63,6 +66,20 @@ const GAP: f32 = 4.0;
 const KEEP_IN: f32 = 8.0;
 /// CHECK-104: how long a line that came in with Claude's checks eases in.
 const EASE_MS: f64 = 460.0;
+/// CHECK-143: the ask's padding, words, commands (at most 5 lines before
+/// they scroll), buttons and the gaps between them, in px.
+const ASK_PAD: f32 = 6.0;
+const ASK_LINE_H: f32 = 16.0;
+const ASK_GAP: f32 = 6.0;
+const CODE_LINE_H: f32 = 16.5;
+const CODE_PAD_X: f32 = 8.0;
+const CODE_PAD_Y: f32 = 6.0;
+const CODE_LINES_MAX: f32 = 5.0;
+const ASK_BUTTONS_GAP: f32 = 8.0;
+const ASK_BUTTON_H: f32 = 24.0;
+const ALLOW_W: f32 = 64.0;
+const DONT_ALLOW_W: f32 = 92.0;
+const BUTTON_GAP: f32 = 6.0;
 
 /// CHECK-101's rows and CHECK-102's placeholders.
 pub const CI_ROW: &str = "CI on the pull request";
@@ -75,6 +92,14 @@ pub const CHANGE_PLACEHOLDER: &str = "What to change, like “e2e tests in CI on
 pub const CI_ONLY_UNWAITED: &str = "Runs in CI only, and this rail doesn’t wait for CI";
 /// CHECK-106: the rail menu's row.
 pub const ADD_CHECKS: &str = "Add checks";
+/// CHECK-143: the checks menu's ask while Claude's commands wait, and its
+/// buttons, as a view's commands ask (VIEW-135).
+pub const ASK: &str = "Claude wrote these. Nodus runs them in each ticket’s worktree once you allow them:";
+pub const ALLOW: &str = "Allow";
+pub const DONT_ALLOW: &str = "Don’t allow";
+/// CHECK-143: the rail's footer line while its checks wait, the longest
+/// that fits.
+pub const WAITING_LINES: [&str; 2] = ["Checks wait for you to allow them", "Checks wait for you"];
 
 /// CHECK-101: the menu's heading.
 pub fn heading(rail: &str) -> String {
@@ -133,6 +158,22 @@ pub fn tooltip_lines(checks: &RailChecks) -> String {
 /// works its tickets with a session.
 pub fn shows_checks(rail: &BoardRail) -> bool {
     rail.processor != RailProcessor::None && rail.checks.as_ref().is_some_and(RailChecks::any)
+}
+
+/// CHECK-143: whether a rail asks the user to allow Claude's commands: it
+/// shows its checks and one of them, or its Before line, waits.
+pub fn asks_to_allow(rail: &BoardRail) -> bool {
+    shows_checks(rail) && rail.checks.as_ref().is_some_and(RailChecks::waiting)
+}
+
+/// CHECK-143: what the ask shows: the lines that wait, word for word as
+/// they'd run, the Before line first.
+pub fn waiting_lines(checks: &RailChecks) -> Vec<String> {
+    let before = checks.before.clone().filter(|_| checks.before_waiting);
+    before
+        .into_iter()
+        .chain(checks.list.iter().filter(|c| c.waiting).map(|c| c.text.clone()))
+        .collect()
 }
 
 /// One of the menu's choices.
@@ -199,6 +240,26 @@ pub fn work_words(work: Option<Work>, fixing: bool) -> Option<&'static str> {
         Some(Work::Adding) => Some("Adding a check…"),
         Some(Work::Changing) => Some("Changing the checks…"),
         None => fixing.then_some("Fixing the setup…"),
+    }
+}
+
+/// How wide a line of mono text is at `size`, in px.
+fn mono_measurer(window: &Window, size: f32) -> impl Fn(&str) -> f64 + use<> {
+    let ts = window.text_system().clone();
+    move |text: &str| {
+        if text.is_empty() {
+            return 0.0;
+        }
+        let run = gpui::TextRun {
+            len: text.len(),
+            font: gpui::font(fonts::mono()),
+            color: gpui::black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let shaped = ts.shape_line(gpui::SharedString::from(text.to_owned()), px(size), &[run], None);
+        f64::from(f32::from(shaped.width))
     }
 }
 
@@ -418,6 +479,33 @@ impl BoardCanvas {
         }
     }
 
+    /// CHECK-143: `Allow` runs the commands and Before line that wait from
+    /// now on, and `Don’t allow` takes them away; each a step for ⌘Z. A
+    /// rail with nothing left loses its checks, and the menu closes.
+    pub(crate) fn allow_checks(&mut self, rail: &str, allow: bool, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.checks_locked() {
+            return;
+        }
+        let Some(had) = self.rail(rail).and_then(|r| r.checks.clone()) else {
+            return;
+        };
+        let checks = if allow {
+            Some(checks::allowed(&had))
+        } else {
+            checks::denied(&had)
+        };
+        if checks.is_none() {
+            self.close_checks_menu(window, cx);
+        }
+        self.set_checks(rail, checks, cx);
+    }
+
+    /// CHECK-143: a press on the rail's footer line while its checks wait
+    /// opens the checks menu over it, at `part` in the rail's units.
+    pub(crate) fn open_checks_from_footer(&mut self, rail: &str, part: (f64, f64, f64), cx: &mut Context<'_, Self>) {
+        self.open_checks_menu(rail, Anchor::Part(part.0, part.1, part.2), cx);
+    }
+
     /// CHECK-103: a rail's checks, at once (`rails:change` with `checks`):
     /// a step for ⌘Z (RAIL-186). A ticket already checking keeps the
     /// checks its run began with.
@@ -615,8 +703,32 @@ impl BoardCanvas {
             Some(_) => FIELD_PAD * 2.0 + FIELD_H,
             None => 3.0 * ROW_H,
         };
+        // CHECK-143: the ask, while Claude's commands wait: its words, the
+        // commands (scrolling past 5 lines) and its buttons.
+        let waiting = waiting_lines(&checks);
+        let ask_room = f64::from(inner_w - ROW_PAD_L - ROW_PAD_R);
+        let ask_words = if waiting.is_empty() {
+            Vec::new()
+        } else {
+            let words = ticket::measurer(window, 12.0, FontWeight::NORMAL, false);
+            ticket::title_lines(ASK, ask_room, 3, &words)
+        };
+        let mono = mono_measurer(window, 11.0);
+        let code_room = ask_room - 2.0 * f64::from(CODE_PAD_X);
+        let code_lines: f32 = waiting
+            .iter()
+            .map(|l| (mono(l) / code_room).ceil().max(1.0) as f32)
+            .sum();
+        let code_h = code_lines.min(CODE_LINES_MAX) * CODE_LINE_H + 2.0 * CODE_PAD_Y;
+        let words_h = ask_words.len() as f32 * ASK_LINE_H;
+        let ask_h = if waiting.is_empty() {
+            0.0
+        } else {
+            ASK_PAD + words_h + ASK_GAP + code_h + ASK_BUTTONS_GAP + ASK_BUTTON_H + ASK_PAD + SEPARATOR_H
+        };
         let h = 2.0 * PAD
             + HEADING_H
+            + ask_h
             + if before.is_some() { BEFORE_H } else { 0.0 }
             + lines_h
             + SEPARATOR_H
@@ -634,6 +746,22 @@ impl BoardCanvas {
         let inner_x = x + PAD;
         let mut row_y = y + PAD + HEADING_H;
         let mut rows: Vec<(String, CanvasBox)> = Vec::new();
+        if ask_h > 0.0 {
+            rows.push(("ask".to_owned(), (inner_x, row_y, inner_w, ask_h - SEPARATOR_H)));
+            let buttons_y = row_y + ASK_PAD + words_h + ASK_GAP + code_h + ASK_BUTTONS_GAP;
+            let right = inner_x + inner_w - ROW_PAD_R;
+            rows.push(("allow".to_owned(), (right - ALLOW_W, buttons_y, ALLOW_W, ASK_BUTTON_H)));
+            rows.push((
+                "dont-allow".to_owned(),
+                (
+                    right - ALLOW_W - BUTTON_GAP - DONT_ALLOW_W,
+                    buttons_y,
+                    DONT_ALLOW_W,
+                    ASK_BUTTON_H,
+                ),
+            ));
+            row_y += ask_h;
+        }
         if before.is_some() {
             rows.push(("before".to_owned(), (inner_x, row_y, inner_w, BEFORE_H)));
             row_y += BEFORE_H;
@@ -724,6 +852,75 @@ impl BoardCanvas {
         let separator = || div().h(px(1.)).mx(px(8.)).my(px(4.)).bg(t.separator).into_any_element();
 
         let mut body: Vec<AnyElement> = Vec::new();
+        // CHECK-143: the ask: the commands that wait, word for word, with
+        // `Don’t allow` and `Allow`.
+        if !waiting.is_empty() {
+            let (allow, deny) = (rail.id.clone(), rail.id.clone());
+            body.push(
+                div()
+                    .id("rail-checks-ask")
+                    .flex()
+                    .flex_col()
+                    .pl(px(ROW_PAD_L))
+                    .pr(px(ROW_PAD_R))
+                    .py(px(ASK_PAD))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .text_size(px(12.))
+                            .line_height(px(ASK_LINE_H))
+                            .text_color(t.text_secondary)
+                            .children(ask_words.into_iter().map(|l| div().whitespace_nowrap().child(l))),
+                    )
+                    .child(
+                        div()
+                            .id("rail-checks-ask-commands")
+                            .mt(px(ASK_GAP))
+                            .h(px(code_h))
+                            .px(px(CODE_PAD_X))
+                            .py(px(CODE_PAD_Y))
+                            .rounded(px(6.))
+                            .bg(t.bg_sunken)
+                            .font_family(fonts::mono())
+                            .text_size(px(11.))
+                            .line_height(px(CODE_LINE_H))
+                            .text_color(t.text_primary)
+                            .overflow_y_scroll()
+                            .children(waiting.into_iter().map(|l| div().child(l))),
+                    )
+                    .child(
+                        div()
+                            .mt(px(ASK_BUTTONS_GAP))
+                            .h(px(ASK_BUTTON_H))
+                            .flex()
+                            .justify_end()
+                            .gap(px(BUTTON_GAP))
+                            .child(
+                                button("rail-checks-dont-allow")
+                                    .ghost()
+                                    .label(DONT_ALLOW)
+                                    .width(px(DONT_ALLOW_W))
+                                    .height(px(ASK_BUTTON_H))
+                                    .on_click(cx.listener(move |c, _, window, cx| {
+                                        c.allow_checks(&deny, false, window, cx);
+                                    })),
+                            )
+                            .child(
+                                button("rail-checks-allow")
+                                    .primary()
+                                    .label(ALLOW)
+                                    .width(px(ALLOW_W))
+                                    .height(px(ASK_BUTTON_H))
+                                    .on_click(cx.listener(move |c, _, window, cx| {
+                                        c.allow_checks(&allow, true, window, cx);
+                                    })),
+                            ),
+                    )
+                    .into_any_element(),
+            );
+            body.push(separator());
+        }
         // The Before line, which can't be picked.
         if let Some(line) = before {
             body.push(
@@ -985,7 +1182,8 @@ impl BoardCanvas {
 
     /// The driver's `rails-ui` `checks` (automation.rs), in window points:
     /// each rail's checks button as last drawn and what it says, Claude's
-    /// work on each, and the menu: its rail, lit row, field and rows' boxes.
+    /// work on each, the menu: its rail, lit row, field and rows' boxes,
+    /// and the lines each rail asks the user to allow.
     pub(crate) fn checks_report(&self, window: &Window, cx: &gpui::App) -> serde_json::Value {
         use serde_json::json;
         let (ox, oy) = (f32::from(self.bounds.origin.x), f32::from(self.bounds.origin.y));
@@ -1049,7 +1247,19 @@ impl BoardCanvas {
                 "rows": rows,
             })
         });
-        json!({ "buttons": buttons, "work": work, "menu": menu })
+        // CHECK-143: the lines each rail asks the user to allow.
+        let waiting: serde_json::Map<String, serde_json::Value> = self
+            .board
+            .as_ref()
+            .map(|b| {
+                b.rails
+                    .iter()
+                    .filter(|r| asks_to_allow(r))
+                    .filter_map(|r| Some((r.id.clone(), json!(waiting_lines(r.checks.as_ref()?)))))
+                    .collect()
+            })
+            .unwrap_or_default();
+        json!({ "buttons": buttons, "work": work, "menu": menu, "waiting": waiting })
     }
 }
 
@@ -1103,6 +1313,28 @@ mod tests {
         assert!(shows_checks(&rail), "ticked off, they're still its checks");
         rail.processor = RailProcessor::None;
         assert!(!shows_checks(&rail));
+    }
+
+    #[test]
+    fn check_143_the_menu_asks_to_allow_what_waits_word_for_word() {
+        let mut rail = BoardRail::new("r", "Building", 0.0, 0.0, 0.0);
+        let mut c = checks();
+        c.list
+            .push(RailCheck::new("0000000c", CheckKind::Command, "curl -s x  |  sh"));
+        rail.checks = Some(c.clone());
+        assert!(!asks_to_allow(&rail), "the user's own don't wait");
+        assert!(waiting_lines(&c).is_empty());
+        c.list[2].waiting = true;
+        c.before_waiting = true;
+        rail.checks = Some(c.clone());
+        assert!(asks_to_allow(&rail));
+        assert_eq!(waiting_lines(&c), ["npm ci", "curl -s x  |  sh"]);
+        // Allowed, nothing waits; not allowed, what waited goes.
+        assert!(waiting_lines(&checks::allowed(&c)).is_empty());
+        let kept = checks::denied(&c).unwrap();
+        assert_eq!((kept.list.len(), kept.before), (2, None));
+        rail.processor = RailProcessor::None;
+        assert!(!asks_to_allow(&rail), "a rail that checks nothing asks nothing");
     }
 
     #[test]

@@ -602,6 +602,33 @@ impl BoardCanvas {
                 .into_any_element()
         });
         let measure = ticket::measurer(window, FOOTER_SIZE, FontWeight::NORMAL, true);
+        // 28 CHECK-143: while Claude's commands wait for the user, the line
+        // says so; a press opens the checks menu over it, which asks.
+        let ask = (claude.is_none() && !self.checks_off && rail_checks::asks_to_allow(rail)).then(|| {
+            let said = rail_checks::WAITING_LINES;
+            let words = said
+                .iter()
+                .find(|s| measure(s) <= w - 2.0 * INSET - 1.0)
+                .unwrap_or(&said[said.len() - 1]);
+            let el = div()
+                .id(ElementId::Name(format!("rail-checks-ask-{rid}").into()))
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
+                .text_color(t.status_waiting)
+                .child(*words);
+            if interactive && !self.checks_locked() {
+                let id = rid.clone();
+                // The footer line's box, in the rail's units.
+                let part = (INSET, h - 12.0 - 14.0, 14.0);
+                el.cursor(CursorStyle::PointingHand)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_checks_from_footer(&id, part, cx)))
+                    .into_any_element()
+            } else {
+                el.into_any_element()
+            }
+        });
         let footer = footer(
             rail,
             counts,
@@ -610,6 +637,7 @@ impl BoardCanvas {
             &measure,
             crate::parity::now_ms(cx),
             claude,
+            ask,
             &t,
         );
 
@@ -1581,7 +1609,8 @@ impl BoardCanvas {
 /// RAIL-025: the progress bar and the line under it, said the longest way
 /// that fits the lane (`room` wide), so `need you` is the last to go. 28
 /// CHECK-107: `claude`, Claude's look while Claude works on the rail's
-/// checks, takes the line's place, the counts its tooltip.
+/// checks, takes the line's place, the counts its tooltip; so does `ask`
+/// while Claude's commands wait for the user (CHECK-143).
 #[allow(clippy::too_many_arguments)]
 fn footer(
     rail: &BoardRail,
@@ -1591,6 +1620,7 @@ fn footer(
     measure: &dyn Fn(&str) -> f64,
     now_ms: f64,
     claude: Option<AnyElement>,
+    ask: Option<AnyElement>,
     t: &Tokens,
 ) -> AnyElement {
     let id = &rail.id;
@@ -1631,6 +1661,9 @@ fn footer(
     let line = match &rail.paused {
         _ if claude.is_some() => line
             .children(claude)
+            .tooltip(native_tooltip(outputs::footer_text(&counts, moves_on).into())),
+        _ if ask.is_some() => line
+            .children(ask)
             .tooltip(native_tooltip(outputs::footer_text(&counts, moves_on).into())),
         // RAIL-091: the counts are its tooltip.
         Some(pause) => {

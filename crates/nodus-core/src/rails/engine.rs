@@ -234,9 +234,11 @@ impl Nodus {
 
     /// RAIL-064, 28 CHECK-010: a ticket whose turn counts as done. On a rail
     /// whose checks run it's `checking`, its session let go of, and its run
-    /// of them begins; otherwise it's done at once, as before.
+    /// of them begins; otherwise it's done at once, as before. CHECK-142:
+    /// while the rail's checks wait for the user, nothing runs yet.
     async fn reported_done(&self, project_id: &str, ticket_id: &str) {
         match self.inner.board.start_checking(project_id, ticket_id) {
+            Some(run) if run.waits_for_you => {}
             Some(run) => self.begin_checks(project_id, ticket_id, run.at),
             None => self.ticket_done(project_id, ticket_id).await,
         }

@@ -346,9 +346,10 @@ pub fn took(ms: f64) -> String {
 /// CHECK-032: the first prompt's section on the rail's checks, while they
 /// run: the Before line, each command that runs here, each `ciOnly` one
 /// while it waits for CI, each agent check and CI; none when it checks
-/// nothing.
+/// nothing, or while they wait for the user (CHECK-142), so a session
+/// isn't asked to run commands the user hasn't allowed.
 pub fn checks_section(plan: &CheckPlan<'_>) -> Option<String> {
-    if !plan.runs() {
+    if !plan.runs() || plan.waits {
         return None;
     }
     let mut lines = vec!["Before it’s done, Nodus runs this rail’s checks itself:".to_owned()];
@@ -1207,6 +1208,7 @@ mod tests {
             ci_only: vec![&list[2]],
             agents: vec![&list[3]],
             ci: true,
+            waits: false,
         };
         assert_eq!(
             checks_section(&plan).unwrap(),
@@ -1265,6 +1267,7 @@ mod tests {
                 end: Some(CheckEnd::Failed),
                 ended_at: Some(2.0),
                 fixing: false,
+                waits_for_you: false,
             }),
             ..t41()
         }

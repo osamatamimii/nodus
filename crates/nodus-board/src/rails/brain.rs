@@ -556,7 +556,7 @@ impl Board {
                 .latest_session()
                 .filter(|s| board.nodes.get(*s).is_some_and(|n| !n.archived))
                 .map(str::to_owned);
-            let prompt = text::retry_prompt(&ticket, &failure, super::checks::checks_run(board, &ticket), note);
+            let prompt = text::retry_prompt(&ticket, &failure, super::checks::told_to_run(board, &ticket), note);
             let t = board.tickets.get_mut(&ticket.id).expect("just found");
             t.reason = None;
             t.report = None;

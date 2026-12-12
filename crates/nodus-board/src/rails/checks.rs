@@ -55,6 +55,8 @@ pub const BEING_CHANGED: &str = "Its checks are being changed already";
 pub const SAY_WHAT: &str = "Say what to check";
 /// CHECK-085: `Add a check…` with a check the rail has.
 pub const HAS_IT: &str = "It has that check already";
+/// CHECK-142: a checking ticket's state while its rail's checks wait.
+pub const WAITS_FOR_YOU: &str = "waiting for you to allow the checks";
 
 /// CHECK-084: what `Add checks` says when Claude found none.
 pub fn none_found(name: &str) -> String {
@@ -103,6 +105,9 @@ pub struct CheckPlan<'a> {
     pub agents: Vec<&'a RailCheck>,
     /// It waits for CI (part B).
     pub ci: bool,
+    /// CHECK-142: a command that runs here, or the Before line before
+    /// them, waits for the user to allow it, so nothing runs yet.
+    pub waits: bool,
 }
 
 impl<'a> CheckPlan<'a> {
@@ -117,9 +122,13 @@ impl<'a> CheckPlan<'a> {
             .iter()
             .filter(|c| checks.ci && c.kind == CheckKind::Command && c.ci_only && !c.off)
             .collect();
+        let before = checks.before.as_deref().map(trim).filter(|b| !b.is_empty());
+        let commands: Vec<&RailCheck> = checks.list.iter().filter(|c| c.runs_here()).collect();
+        let waits =
+            commands.iter().any(|c| c.waiting) || (!commands.is_empty() && before.is_some() && checks.before_waiting);
         Self {
-            before: checks.before.as_deref().map(trim).filter(|b| !b.is_empty()),
-            commands: checks.list.iter().filter(|c| c.runs_here()).collect(),
+            before,
+            commands,
             ci_only,
             agents: checks
                 .list
@@ -127,6 +136,7 @@ impl<'a> CheckPlan<'a> {
                 .filter(|c| c.kind == CheckKind::Agent && !c.off)
                 .collect(),
             ci: checks.ci,
+            waits,
         }
     }
 
@@ -140,6 +150,15 @@ impl<'a> CheckPlan<'a> {
 /// CHECK-004: whether a ticket's rail's checks run.
 pub fn checks_run(board: &BoardState, ticket: &BoardTicket) -> bool {
     board.rails.get(&ticket.rail).is_some_and(|r| CheckPlan::of(r).runs())
+}
+
+/// CHECK-033, CHECK-142: whether a retry tells a ticket's session to run
+/// its rail's checks: they run, and don't wait for the user.
+pub fn told_to_run(board: &BoardState, ticket: &BoardTicket) -> bool {
+    board.rails.get(&ticket.rail).is_some_and(|r| {
+        let plan = CheckPlan::of(r);
+        plan.runs() && !plan.waits
+    })
 }
 
 /// CHECK-025, CHECK-109: whether a ticket needs the user after a run of
@@ -263,7 +282,8 @@ pub fn ci_wait_label(ci: &CiWait) -> String {
 
 /// CHECK-111: what a checking ticket's card says it's doing, `now` (ms),
 /// among the board's `tickets`: `Checking · fixing the setup`, `Checking ·
-/// getting ready` while the Before line runs (or before anything has),
+/// waiting for you to allow the checks` (CHECK-142), `Checking · getting
+/// ready` while the Before line runs (or before anything has),
 /// `Checking · <label> · <i> of <n>` while a command or an agent check
 /// runs (`n` those that run here), `Checking · waiting for T-40’s checks`
 /// while another ticket's Before line or commands run (CHECK-014), and
@@ -275,6 +295,9 @@ pub fn checking_line<'a>(ticket: &BoardTicket, tickets: impl IntoIterator<Item =
     let what = |words: &str| format!("Checking · {words}");
     if run.fixing {
         return what("fixing the setup");
+    }
+    if run.waits_for_you {
+        return what(WAITS_FOR_YOU);
     }
     if run.before.as_ref().is_some_and(|b| b.state == CheckState::Running) {
         return what("getting ready");
@@ -336,8 +359,10 @@ fn new_check_id(taken: &[String]) -> String {
 /// the same kind and text; else a new one. A name is a command's, `ciOnly`
 /// only a command's and `careful` only an agent check's; a command that's
 /// `ciOnly` and wasn't among those it `had` makes `ci` true, so CI ticked
-/// off (CHECK-103) stays off. None when there's nothing left: no line and
-/// no CI. More than 20 lines is an error.
+/// off (CHECK-103) stays off. `waiting` is kept as given, only on a
+/// command, and `beforeWaiting` only with a Before line (CHECK-140). None
+/// when there's nothing left: no line and no CI. More than 20 lines is an
+/// error.
 pub fn cleaned(given: &RailChecks, had: Option<&RailChecks>) -> Result<Option<RailChecks>, String> {
     let mut list: Vec<RailCheck> = Vec::new();
     for line in &given.list {
@@ -378,6 +403,7 @@ pub fn cleaned(given: &RailChecks, had: Option<&RailChecks>) -> Result<Option<Ra
             ci_only: command && line.ci_only,
             careful: !command && line.careful,
             off: line.off,
+            waiting: command && line.waiting,
             extra: line.extra.clone(),
         });
     }
@@ -387,20 +413,69 @@ pub fn cleaned(given: &RailChecks, had: Option<&RailChecks>) -> Result<Option<Ra
             .flat_map(|h| &h.list)
             .any(|h| h.ci_only && h.kind == c.kind && h.text == c.text)
     };
+    let before = line(given.before.as_deref(), RailChecks::BEFORE_MAX);
     let checks = RailChecks {
         ci: given.ci || list.iter().any(|c| c.ci_only && !was_ci_only(c)),
         list,
-        before: line(given.before.as_deref(), RailChecks::BEFORE_MAX),
+        before_waiting: given.before_waiting && before.is_some(),
+        before,
         from: line(given.from.as_deref(), RailChecks::FROM_MAX),
         extra: given.extra.clone(),
     };
     Ok(checks.any().then_some(checks))
 }
 
+/// CHECK-140: Claude's checks, every command and the Before line waiting
+/// for the user, as `create_rail` and a rail's draft give them.
+pub fn from_claude(checks: &RailChecks) -> RailChecks {
+    let mut out = checks.clone();
+    for line in &mut out.list {
+        line.waiting = line.kind == CheckKind::Command;
+    }
+    out.before_waiting = out.before.is_some();
+    out
+}
+
+/// CHECK-143 `Allow`: a rail's checks with nothing waiting.
+pub fn allowed(checks: &RailChecks) -> RailChecks {
+    let mut out = checks.clone();
+    for line in &mut out.list {
+        line.waiting = false;
+    }
+    out.before_waiting = false;
+    out
+}
+
+/// CHECK-143 `Don't allow`: a rail's checks without the commands and the
+/// Before line that wait; None when nothing's left.
+pub fn denied(checks: &RailChecks) -> Option<RailChecks> {
+    let mut out = checks.clone();
+    out.list.retain(|line| !line.waiting);
+    if out.before_waiting {
+        out.before = None;
+        out.before_waiting = false;
+    }
+    out.any().then_some(out)
+}
+
+/// CHECK-141: a command the user typed into `Add a check…` word for word
+/// is theirs: it doesn't wait.
+fn typed_by_the_user(checks: &mut RailChecks, typed: &str) {
+    let typed = first_line(typed, RailCheck::COMMAND_MAX);
+    for line in checks
+        .list
+        .iter_mut()
+        .filter(|l| l.kind == CheckKind::Command && l.text == typed)
+    {
+        line.waiting = false;
+    }
+}
+
 /// CHECK-010, CHECK-012: a ticket's new run of its rail's checks, begun
 /// `now`, every step pending: the Before line when there is one and a
 /// command runs, then the commands that run here, then the agent checks;
-/// and CI, pending, when the rail waits for it.
+/// and CI, pending, when the rail waits for it. CHECK-142: it waits for
+/// the user while a line of them is waiting.
 fn new_run(rail: &BoardRail, now: f64) -> CheckRun {
     let plan = CheckPlan::of(rail);
     let step = |c: &RailCheck| {
@@ -423,7 +498,17 @@ fn new_run(rail: &BoardRail, now: f64) -> CheckRun {
         end: None,
         ended_at: None,
         fixing: false,
+        waits_for_you: plan.waits,
     }
+}
+
+/// CHECK-142: whether two runs would run the same lines: the same Before
+/// line, the same steps (whatever their states) and CI or not.
+fn same_lines(a: &CheckRun, b: &CheckRun) -> bool {
+    let line = |s: &CheckStep| (s.id.clone(), s.kind, s.text.clone());
+    a.before.as_ref().map(line) == b.before.as_ref().map(line)
+        && a.steps.iter().map(line).eq(b.steps.iter().map(line))
+        && a.ci.is_some() == b.ci.is_some()
 }
 
 /// CHECK-016: what a step is in a ticket's passes.
@@ -701,6 +786,8 @@ pub enum Restart {
     Run(f64),
     /// Its rail checks nothing now: it's done, as before Checks.
     Done,
+    /// Its rail's checks wait for the user: nothing runs (CHECK-142).
+    Waits,
 }
 
 /// What a run about a rail's checks is asked with (CHECK-084…CHECK-086):
@@ -739,6 +826,9 @@ fn same(a: &RailCheck, b: &RailCheck) -> bool {
 ///   added meanwhile.
 /// - The Before line and CI are the user's when they changed meanwhile,
 ///   else Claude's; `from` is Claude's.
+/// - CHECK-141: a command of Claude's the rail has now waits as that line
+///   does; any other waits for the user, and so does a Before line of
+///   Claude's the rail doesn't have now.
 ///
 /// It isn't clipped yet: [`cleaned`] does that, with `now`.
 pub fn merged(was: Option<&RailChecks>, now: Option<&RailChecks>, claude: &RailChecks) -> RailChecks {
@@ -752,9 +842,11 @@ pub fn merged(was: Option<&RailChecks>, now: Option<&RailChecks>, claude: &RailC
             continue;
         }
         let mut line = line.clone();
+        line.waiting = line.kind == CheckKind::Command;
         if let Some(theirs) = has(&now_lines, &line) {
             line.id = theirs.id;
             line.off = theirs.off;
+            line.waiting = theirs.waiting;
             if line.name.is_none() {
                 line.name = theirs.name;
             }
@@ -769,15 +861,23 @@ pub fn merged(was: Option<&RailChecks>, now: Option<&RailChecks>, claude: &RailC
     }
     let before = |c: Option<&RailChecks>| c.and_then(|c| c.before.clone());
     let ci = |c: Option<&RailChecks>| c.is_some_and(|c| c.ci);
+    let before_now = before(now);
+    let before = if before_now == before(was) {
+        claude.before.clone()
+    } else {
+        before_now.clone()
+    };
+    let before_waiting = if before == before_now {
+        now.is_some_and(|c| c.before_waiting)
+    } else {
+        before.is_some()
+    };
     RailChecks {
         list,
-        before: if before(now) == before(was) {
-            claude.before.clone()
-        } else {
-            before(now)
-        },
+        before,
         ci: if ci(now) == ci(was) { claude.ci } else { ci(now) },
         from: claude.from.clone(),
+        before_waiting,
         extra: now.map(|c| c.extra.clone()).unwrap_or_default(),
     }
 }
@@ -1064,7 +1164,22 @@ impl Board {
     /// crashed meanwhile) has its checks run anew from the start, no try
     /// spent: a new run of its rail's checks as they are now, or done at
     /// once when its rail checks nothing now. None when it isn't checking.
+    /// CHECK-142: while its rail's checks wait for the user, its run waits
+    /// too, as the rail's lines are; it's left as it is while it waits on
+    /// them already. Once they're allowed (or taken away), they run anew.
     pub fn restart_checks(&self, project_id: &str, ticket_id: &str) -> Option<Restart> {
+        let waits_as_it_is = self.read_board(project_id, |_, board| {
+            let (ticket, rail) = checking(board, ticket_id)?;
+            let run = ticket
+                .check_run
+                .as_ref()
+                .filter(|r| r.rail == rail.id && r.waits_for_you);
+            let plan = CheckPlan::of(rail);
+            Some(plan.runs() && plan.waits && run.is_some_and(|r| same_lines(r, &new_run(rail, r.at))))
+        })?;
+        if waits_as_it_is {
+            return Some(Restart::Waits);
+        }
         let now = self.now();
         let restart = self.store.update(|state| {
             let board = state.board_mut(project_id);
@@ -1073,8 +1188,9 @@ impl Board {
                 return Some(Restart::Done);
             }
             let run = new_run(rail, now);
+            let waits = run.waits_for_you;
             board.tickets.get_mut(ticket_id)?.check_run = Some(run);
-            Some(Restart::Run(now))
+            Some(if waits { Restart::Waits } else { Restart::Run(now) })
         });
         if restart == Some(Restart::Done) {
             return self.finish(project_id, ticket_id, false).ok().map(|_| Restart::Done);
@@ -1103,21 +1219,27 @@ impl Board {
     /// what the user changed since the run began (`was`), clipped as
     /// `rails:change` keeps them, and saved once. With no line and no CI
     /// left, the rail has none. The step holds the rail as it was and is,
-    /// and is empty when nothing changed.
+    /// and is empty when nothing changed. CHECK-141: the commands and the
+    /// Before line Claude brings wait for the user, but for a command that's
+    /// word for word what the user `typed` into `Add a check…`.
     pub fn set_rail_checks(
         &self,
         project_id: &str,
         rail_id: &str,
         was: Option<&RailChecks>,
         claude: &RailChecks,
+        typed: Option<&str>,
     ) -> Result<RailChecksSet, BoardError> {
         let set = self.store.update(|state| {
             let board = state.board_mut(project_id);
             let Some(rail) = board.rails.get_mut(rail_id) else {
                 return Err(BoardError::Invalid(RAIL_GONE.into()));
             };
-            let checks = cleaned(&merged(was, rail.checks.as_ref(), claude), rail.checks.as_ref())
+            let mut checks = cleaned(&merged(was, rail.checks.as_ref(), claude), rail.checks.as_ref())
                 .map_err(BoardError::Invalid)?;
+            if let (Some(checks), Some(typed)) = (checks.as_mut(), typed) {
+                typed_by_the_user(checks, typed);
+            }
             let before = rail.clone();
             rail.checks = checks;
             let change = Change {
@@ -1162,11 +1284,20 @@ impl Board {
 
     /// CHECK-088: how the setup's fix of a checking ticket's run (begun at
     /// `at`) ended, saved: the run as it is then, for its commands to run
-    /// again; None when the ticket isn't on that run any more.
+    /// again; None when the ticket isn't on that run any more. CHECK-144:
+    /// a Before line to run that waits on the rail for the user makes the
+    /// run wait too, and nothing more of it runs.
     pub fn setup_fixed(&self, project_id: &str, ticket_id: &str, at: f64, fixed: &Fixed) -> Option<CheckRun> {
         let run = self.store.update(|state| {
             let board = state.board_mut(project_id);
-            checking(board, ticket_id)?;
+            let (_, rail) = checking(board, ticket_id)?;
+            let waits = match fixed {
+                Fixed::Again { before: Some(step), .. } => rail
+                    .checks
+                    .as_ref()
+                    .is_some_and(|c| c.before_waiting && c.before.as_deref() == Some(step.text.as_str())),
+                _ => false,
+            };
             let run = board
                 .tickets
                 .get_mut(ticket_id)?
@@ -1174,6 +1305,7 @@ impl Board {
                 .as_mut()
                 .filter(|r| r.at == at && r.end.is_none())?;
             apply_fixed(run, fixed);
+            run.waits_for_you = waits;
             Some(run.clone())
         });
         if run.is_some() {
@@ -1667,6 +1799,7 @@ mod tests {
             end: None,
             ended_at: None,
             fixing: false,
+            waits_for_you: false,
         }
     }
 

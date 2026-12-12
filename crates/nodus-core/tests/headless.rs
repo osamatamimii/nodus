@@ -3094,6 +3094,128 @@ async fn rails_check_one_ticket_at_a_time_skip_no_commits_and_stop_on_mark_done(
     world.stop(nodus).await;
 }
 
+/// 28 CHECK-140…CHECK-143: the checks a session gave a rail through
+/// create_rail don't run until the user allows them: its ticket reported
+/// done waits, checking, its prompt never asked the session to run them,
+/// and nothing runs at any step of the rails. Once the user allows them,
+/// as the checks menu does, they run and the ticket is done. Checks the
+/// user set run without asking.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn rails_run_checks_claude_wrote_only_once_the_user_allows_them() {
+    use nodus_core::domain::{CheckEnd, CheckState, TicketStatus};
+    let world = World::new().await;
+    let nodus = world.start().await;
+    let repo = world.repo("shop").await;
+    std::fs::write(repo.join("README.md"), "shop\n").unwrap();
+    git(&repo, &["add", "-A"]).await;
+    git(&repo, &["commit", "-qm", "First"]).await;
+    let config = json!({ "projects": { repo.to_string_lossy(): { "hasTrustDialogAccepted": true } } });
+    std::fs::write(world.home.join(".claude.json"), config.to_string()).unwrap();
+    let project = nodus
+        .projects()
+        .add(Some(repo.to_string_lossy().into_owned()))
+        .await
+        .unwrap()
+        .unwrap();
+    let mut events = Events::new(&nodus);
+    let rails = nodus.rails();
+    let planner = nodus
+        .sessions()
+        .create(&project.id, &CreateSessionOptions::default())
+        .await
+        .unwrap()
+        .node
+        .session_id;
+    events.printed(&planner, "stand-in ready").await;
+    let (port, token) = hook_target(&world.env_of(&planner));
+    // A session makes a rail whose checks leave a mark beside the worktrees.
+    let made = tool(
+        port,
+        &token,
+        &planner,
+        "create_rail",
+        json!({
+            "name": "Building",
+            "checks": {
+                "before": "echo set up >> ../marks.log",
+                "commands": ["echo \"checked $NODUS_TICKET\" >> ../marks.log"]
+            }
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(made["checks"]["waiting_for_the_user"], json!(true));
+    let rail_id = made["id"].as_str().unwrap().to_owned();
+    let ticket = rails
+        .add_ticket(&project.id, &rail_id, &new_ticket("One", "Do one.", &[], &[]))
+        .await
+        .unwrap();
+    let working = ticket_until(&nodus, &project.id, &ticket.id, |t| {
+        !t.sessions.is_empty() && t.worktree.is_some()
+    })
+    .await;
+    let marks = PathBuf::from(&working.worktree.unwrap().path).join("../marks.log");
+    // CHECK-142: its prompt doesn't ask the session to run them.
+    let first = runs(&world, &working.sessions[0], 1).await;
+    let prompt = first[0].last().unwrap();
+    assert!(!prompt.contains("Nodus runs this rail’s checks"), "{prompt}");
+
+    report_done(&world, &nodus, &project.id, &ticket.id, Some("one.txt")).await;
+    let waiting = ticket_until(&nodus, &project.id, &ticket.id, |t| {
+        t.status == TicketStatus::Checking && t.check_run.as_ref().is_some_and(|r| r.waits_for_you)
+    })
+    .await;
+    // Nothing runs while it waits, however often the rails step.
+    for _ in 0..3 {
+        rails
+            .change(&project.id, &rail_id, &nodus_core::RailPatch::default())
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(400)).await;
+    }
+    assert!(!marks.exists(), "nothing ran");
+    let still = ticket_now(&nodus, &project.id, &ticket.id).await.unwrap();
+    assert_eq!(still.status, TicketStatus::Checking);
+    assert_eq!(still.check_run, waiting.check_run, "its run waits as it was");
+    assert!(
+        still
+            .check_run
+            .unwrap()
+            .steps
+            .iter()
+            .all(|s| s.state == CheckState::Pending)
+    );
+
+    // CHECK-143: the user allows them, as the checks menu's Allow does.
+    allow_checks(&nodus, &project.id, &rail_id).await;
+    let done = ticket_until(&nodus, &project.id, &ticket.id, |t| t.status == TicketStatus::Done).await;
+    let run = done.check_run.unwrap();
+    assert_eq!(run.end, Some(CheckEnd::Passed));
+    assert!(!run.waits_for_you);
+    assert_eq!(std::fs::read_to_string(&marks).unwrap(), "set up\nchecked T-1\n");
+
+    // Checks the user set run without asking.
+    let theirs = rails.create(&project.id, None, None).await.unwrap();
+    let patch: nodus_core::RailPatch = serde_json::from_value(json!({
+        "checks": { "list": [{ "id": "", "kind": "command", "text": "echo \"theirs $NODUS_TICKET\" >> ../marks.log" }] }
+    }))
+    .unwrap();
+    rails.change(&project.id, &theirs.id, &patch).await.unwrap();
+    let two = rails
+        .add_ticket(&project.id, &theirs.id, &new_ticket("Two", "Do two.", &[], &[]))
+        .await
+        .unwrap();
+    report_done(&world, &nodus, &project.id, &two.id, Some("two.txt")).await;
+    let done = ticket_until(&nodus, &project.id, &two.id, |t| t.status == TicketStatus::Done).await;
+    assert!(!done.check_run.unwrap().waits_for_you);
+    assert_eq!(
+        std::fs::read_to_string(&marks).unwrap(),
+        "set up\nchecked T-1\ntheirs T-2\n"
+    );
+
+    world.stop(nodus).await;
+}
+
 /// A stand-in `gh` beside the stand-in `claude`: it logs each call's
 /// arguments to `<log>/gh.log`, answers `gh api graphql` with
 /// `<log>/gh.json` and `gh pr view` with `<log>/pr.json` when that's
@@ -5183,6 +5305,26 @@ async fn rails_claude_chooses_and_changes_a_rails_checks() {
         .await
         .unwrap_err();
     assert_eq!(err.message(), "It has that check already");
+    // CHECK-141: Claude's commands and Before line wait for the user, but a
+    // command the user typed word for word is theirs.
+    assert!(checks.before_waiting && checks.list[..3].iter().all(|c| c.waiting));
+    answer_with(
+        &log,
+        json!({
+            "check": { "kind": "command", "name": "", "text": "npm run typecheck", "ciOnly": false, "careful": false },
+            "before": ""
+        }),
+    );
+    let typed = rails
+        .change_checks(&project.id, &rail.id, " npm run typecheck ", true)
+        .await
+        .unwrap()
+        .rail
+        .checks
+        .unwrap();
+    let last = typed.list.last().unwrap();
+    assert_eq!((last.text.as_str(), last.waiting), ("npm run typecheck", false));
+    assert!(typed.list[0].waiting, "Claude's still wait");
 
     // `Change them…`: the whole list as the words change it; a line that
     // stays keeps its id.
@@ -5235,9 +5377,10 @@ async fn rails_claude_chooses_and_changes_a_rails_checks() {
 
 /// 28 CHECK-088: a reported ticket's check that couldn't run has Claude
 /// fix the rail's Before line (the stand-in's answer), applied as one step
-/// that glows, and runs again with it, no try spent: the ticket is done.
-/// One that still can't run after the fix needs the user, still with no
-/// try spent.
+/// that glows. CHECK-144: the line is Claude's, so the run waits for the
+/// user; once they allow it, the run goes again with it, no try spent: the
+/// ticket is done. One that still can't run after the fix needs the user,
+/// still with no try spent.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn rails_claude_fixes_the_setup_of_a_check_that_couldnt_run() {
     use nodus_core::domain::{CheckEnd, CheckState, Event, TicketStatus};
@@ -5293,20 +5436,34 @@ async fn rails_claude_fixes_the_setup_of_a_check_that_couldnt_run() {
     assert_eq!(rail_id, rail.id);
     assert_eq!(change["rails"][0][0]["checks"]["before"], Value::Null);
     assert_eq!(change["rails"][0][1]["checks"]["before"], set_up);
+    assert_eq!(change["rails"][0][1]["checks"]["beforeWaiting"], true);
+    // CHECK-144: the run waits for the user to allow Claude's line, with
+    // Claude's why, and nothing more of it runs.
+    let waits = ticket_until(&nodus, &project.id, &ticket.id, |t| {
+        t.check_run.as_ref().is_some_and(|r| r.waits_for_you)
+    })
+    .await;
+    assert_eq!(waits.status, TicketStatus::Checking);
+    let before = waits.check_run.unwrap().before.expect("the fixed Before line");
+    assert_eq!(
+        (before.text.as_str(), before.state, before.reason.as_deref()),
+        (
+            set_up,
+            CheckState::Pending,
+            Some("tool.sh wasn’t there: the Before line makes it.")
+        )
+    );
+    let worktree = PathBuf::from(&waits.worktree.unwrap().path);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!worktree.join("tool.sh").exists(), "Claude's line didn't run");
+    allow_checks(&nodus, &project.id, &rail.id).await;
     // Done on its first try: its session was never sent back (a done
     // ticket's tries go back to 0, RAIL-065).
     let done = ticket_until(&nodus, &project.id, &ticket.id, |t| t.status == TicketStatus::Done).await;
     let run = done.check_run.clone().unwrap();
     assert_eq!((run.end, run.fixing), (Some(CheckEnd::Passed), false));
     let before = run.before.clone().expect("the fixed Before line ran");
-    assert_eq!(
-        (before.text.as_str(), before.state, before.reason.as_deref()),
-        (
-            set_up,
-            CheckState::Passed,
-            Some("tool.sh wasn’t there: the Before line makes it.")
-        )
-    );
+    assert_eq!((before.text.as_str(), before.state), (set_up, CheckState::Passed));
     assert!(run.steps.iter().all(|s| s.state == CheckState::Passed), "{run:?}");
     assert_eq!(
         rails_now(&nodus, &project.id).await[0]
@@ -5348,6 +5505,11 @@ async fn rails_claude_fixes_the_setup_of_a_check_that_couldnt_run() {
         json!({ "setup": ["./missing.sh"], "before": "echo set up", "why": "It wants setting up." }),
     );
     report_done(&world, &nodus, &project.id, &ticket.id, Some("more.txt")).await;
+    ticket_until(&nodus, &project.id, &ticket.id, |t| {
+        t.check_run.as_ref().is_some_and(|r| r.waits_for_you)
+    })
+    .await;
+    allow_checks(&nodus, &project.id, &other.id).await;
     let needs = ticket_until(&nodus, &project.id, &ticket.id, |t| t.status == TicketStatus::NeedsYou).await;
     assert_eq!(
         (needs.tries, needs.reason.as_deref()),
@@ -5363,12 +5525,24 @@ async fn rails_claude_fixes_the_setup_of_a_check_that_couldnt_run() {
         (run.steps[0].state, run.steps[0].exit),
         (CheckState::CouldntRun, Some(127))
     );
-    assert_eq!(
-        asked_with(&log, nodus_actions::FIX_SYSTEM_PROMPT).len(),
-        2,
-        "once a run"
-    );
+    // Once a run: the first, and the run after the user allowed the line.
+    assert_eq!(asked_with(&log, nodus_actions::FIX_SYSTEM_PROMPT).len(), 3);
     world.stop(nodus).await;
+}
+
+/// 28 CHECK-143: the user allows a rail's checks, as the checks menu's
+/// `Allow` does: `rails:change` with nothing waiting.
+async fn allow_checks(nodus: &Nodus, project_id: &str, rail_id: &str) {
+    let rail = rails_now(nodus, project_id)
+        .await
+        .into_iter()
+        .find(|r| r.id == rail_id)
+        .unwrap();
+    let patch = nodus_core::RailPatch {
+        checks: Some(Some(nodus_board::rails::checks::allowed(&rail.checks.unwrap()))),
+        ..Default::default()
+    };
+    nodus.rails().change(project_id, rail_id, &patch).await.unwrap();
 }
 
 /// The prompts of the guessing runs (RAIL-180) the stand-in saw, sorted,

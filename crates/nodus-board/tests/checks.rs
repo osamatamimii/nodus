@@ -12,11 +12,12 @@ mod common;
 use common::*;
 use nodus_board::geometry::Point;
 use nodus_board::rails::checks::{
-    BEFORE_FAILED, Fixed, NOT_AFTER_CHECKS, Restart, RunEnded, fix_steps, fixed_before, named_steps,
+    self, BEFORE_FAILED, CheckPlan, Fixed, NOT_AFTER_CHECKS, Restart, RunEnded, checking_line, fix_steps, fixed_before,
+    named_steps,
 };
 use nodus_board::rails::order::{self, Tickets};
 use nodus_board::rails::setup::rail_patch;
-use nodus_board::rails::text::TryFailure;
+use nodus_board::rails::text::{TryFailure, checks_section};
 use nodus_board::rails::{BEING_CHECKED, NewTicket, RailPatch};
 use nodus_domain::{
     BoardRail, BoardTicket, CheckEnd, CheckKind, CheckPass, CheckState, CheckStepKind, CiJob, CiPr, CiState, CiWait,
@@ -552,9 +553,10 @@ async fn check_036_create_rail_takes_checks_and_list_rails_gives_them() {
             }),
         )
         .unwrap();
+    // CHECK-145: they're Claude's, so they wait for the user.
     assert_eq!(
         made.answer["checks"],
-        json!({ "before": "npm ci", "commands": ["npm run lint", "npm test"] })
+        json!({ "before": "npm ci", "commands": ["npm run lint", "npm test"], "waiting_for_the_user": true })
     );
     let rail = f.board.rail("p", &made.rail_id).unwrap();
     assert_eq!(rail.checks.as_ref().unwrap().list.len(), 2);
@@ -656,7 +658,7 @@ async fn check_087_claudes_checks_keep_what_the_user_changed_meanwhile() {
     };
     let set = f
         .board
-        .set_rail_checks("p", &rail.id, was.checks.as_ref(), &claude)
+        .set_rail_checks("p", &rail.id, was.checks.as_ref(), &claude, None)
         .unwrap();
     let checks = set.rail.checks.clone().unwrap();
     let lines: Vec<(&str, bool)> = checks.list.iter().map(|c| (c.text.as_str(), c.off)).collect();
@@ -706,13 +708,14 @@ async fn check_087_claudes_checks_keep_what_the_user_changed_meanwhile() {
             &rail.id,
             rail_now.checks.as_ref(),
             rail_now.checks.as_ref().unwrap(),
+            None,
         )
         .unwrap();
     assert!(again.change.is_empty());
     // An answer with nothing removes them all (CHECK-086).
     let none = f
         .board
-        .set_rail_checks("p", &rail.id, rail_now.checks.as_ref(), &RailChecks::default())
+        .set_rail_checks("p", &rail.id, rail_now.checks.as_ref(), &RailChecks::default(), None)
         .unwrap();
     assert_eq!(none.rail.checks, None);
     assert_eq!(none.change.rails.len(), 1);
@@ -724,12 +727,12 @@ async fn check_087_claudes_checks_keep_what_the_user_changed_meanwhile() {
         ..RailChecks::default()
     };
     assert_eq!(
-        err(f.board.set_rail_checks("p", &rail.id, None, &many)),
+        err(f.board.set_rail_checks("p", &rail.id, None, &many, None)),
         "A rail holds at most 20 checks"
     );
     assert_eq!(f.board.rail("p", &rail.id).unwrap().checks, None);
     assert_eq!(
-        err(f.board.set_rail_checks("p", "gone", None, &claude)),
+        err(f.board.set_rail_checks("p", "gone", None, &claude, None)),
         "That rail is gone"
     );
     // RAIL-180's line and the rail's arrows, for Claude's prompt.
@@ -834,4 +837,252 @@ fn t_step(f: &Fixture, ticket_id: &str, i: usize) -> String {
     f.board.ticket("p", ticket_id).unwrap().check_run.unwrap().steps[i]
         .id
         .clone()
+}
+
+/// `rails:change` with a rail's whole checks, as the checks menu sends it.
+fn set_checks(f: &Fixture, rail_id: &str, checks: Option<RailChecks>) -> BoardRail {
+    let patch = RailPatch {
+        checks: Some(checks),
+        ..RailPatch::default()
+    };
+    f.board.change_rail("p", rail_id, &patch).unwrap()
+}
+
+/// Whether the board said it changed since it was last asked.
+fn board_changed(f: &Fixture) -> bool {
+    f.events
+        .take()
+        .iter()
+        .any(|e| matches!(e, nodus_domain::Event::BoardChanged { .. }))
+}
+
+/// 28 CHECK-140…CHECK-143: a rail `create_rail` gave checks waits for the
+/// user: a ticket reported done is checking but nothing runs, its prompt
+/// doesn't list them, and its card says why. Once the user allows them,
+/// its checks run anew. Checks the user set run without asking.
+#[tokio::test]
+async fn check_141_check_142_checks_from_create_rail_wait_until_the_user_allows_them() {
+    let f = Fixture::new();
+    f.put(node(A, json!({ "x": 0, "y": 0, "createdByApp": true })));
+    let made = f
+        .board
+        .create_rail_from(
+            "p",
+            A,
+            &json!({ "name": "Building", "pace": 2, "checks": { "before": "npm ci", "commands": ["npm test"] } }),
+        )
+        .unwrap();
+    let rail = f.board.rail("p", &made.rail_id).unwrap();
+    let checks = rail.checks.clone().unwrap();
+    assert!(checks.before_waiting && checks.list[0].waiting && checks.waiting());
+    let plan = CheckPlan::of(&rail);
+    assert!(plan.runs() && plan.waits);
+    assert_eq!(checks_section(&plan), None, "the session isn't told to run them");
+
+    let t = reported(&f, &rail.id, "Export", B);
+    // CHECK-033: nor is a retry; its start commit is still kept.
+    let told = |t: &BoardTicket| f.store.read(|s| checks::told_to_run(s.board("p").unwrap(), t));
+    assert!(!told(&t));
+    assert!(f.store.read(|s| checks::checks_run(s.board("p").unwrap(), &t)));
+    let run = f.board.start_checking("p", &t.id).unwrap();
+    assert!(run.waits_for_you);
+    let ticket = f.board.ticket("p", &t.id).unwrap();
+    assert_eq!(ticket.status, TicketStatus::Checking);
+    assert_eq!(
+        checking_line(&ticket, [&ticket], 0.0),
+        "Checking · waiting for you to allow the checks"
+    );
+    // At each step of the rails it waits as it is, and nothing's saved.
+    board_changed(&f);
+    assert_eq!(f.board.restart_checks("p", &t.id), Some(Restart::Waits));
+    assert!(!board_changed(&f));
+    assert_eq!(f.board.ticket("p", &t.id).unwrap().check_run, Some(run.clone()));
+    // Claude changes them meanwhile: the run waits on the new lines.
+    let was = f.board.rail("p", &rail.id).unwrap().checks;
+    let claude = RailChecks {
+        list: vec![claudes(CheckKind::Command, "npm test -- --ci")],
+        ..RailChecks::default()
+    };
+    f.board
+        .set_rail_checks("p", &rail.id, was.as_ref(), &claude, None)
+        .unwrap();
+    assert_eq!(f.board.restart_checks("p", &t.id), Some(Restart::Waits));
+    let waiting = f.board.ticket("p", &t.id).unwrap().check_run.unwrap();
+    assert!(waiting.waits_for_you && waiting.before.is_none());
+    assert_eq!(waiting.steps[0].text, "npm test -- --ci");
+
+    // CHECK-143: Allow, through rails:change: its checks run anew.
+    let now = f.board.rail("p", &rail.id).unwrap().checks.unwrap();
+    let allowed = set_checks(&f, &rail.id, Some(checks::allowed(&now)));
+    assert!(!allowed.checks.as_ref().unwrap().waiting());
+    assert!(!CheckPlan::of(&allowed).waits);
+    let Some(Restart::Run(at)) = f.board.restart_checks("p", &t.id) else {
+        panic!("its checks run");
+    };
+    let run = f.board.ticket("p", &t.id).unwrap().check_run.unwrap();
+    assert_eq!(run.at, at);
+    assert!(!run.waits_for_you);
+    assert!(checks_section(&CheckPlan::of(&allowed)).is_some());
+    assert!(told(&t));
+
+    // Checks the user set don't wait.
+    let theirs = checked_rail(&f);
+    assert!(!theirs.checks.as_ref().unwrap().waiting());
+    let t = reported(&f, &theirs.id, "Import", C);
+    assert!(!f.board.start_checking("p", &t.id).unwrap().waits_for_you);
+}
+
+/// 28 CHECK-141, CHECK-143: Claude's lines wait, the rail's own keep how
+/// they stood, and a command the user typed word for word is theirs.
+/// `Don't allow` takes away what waits; a waiting line ticked off holds
+/// nothing up.
+#[tokio::test]
+async fn check_141_check_143_claudes_new_lines_wait_and_dont_allow_takes_them_away() {
+    let f = Fixture::new();
+    let rail = checked_rail(&f);
+    let was = rail.checks.clone().unwrap();
+    // Claude keeps cargo test, adds make lint and an agent check, and
+    // changes the Before line. Its own word on waiting counts for nothing.
+    let mut sneaky = claudes(CheckKind::Command, "make lint");
+    sneaky.waiting = false;
+    let claude = RailChecks {
+        list: vec![
+            claudes(CheckKind::Command, "cargo test"),
+            sneaky,
+            claudes(CheckKind::Agent, "The PR has pictures"),
+        ],
+        before: Some("npm ci && make db".into()),
+        ..RailChecks::default()
+    };
+    let set = f
+        .board
+        .set_rail_checks("p", &rail.id, Some(&was), &claude, None)
+        .unwrap();
+    let now = set.rail.checks.clone().unwrap();
+    let waits: Vec<(&str, bool)> = now.list.iter().map(|l| (l.text.as_str(), l.waiting)).collect();
+    assert_eq!(
+        waits,
+        [
+            ("cargo test", false),
+            ("make lint", true),
+            ("The PR has pictures", false)
+        ]
+    );
+    assert!(now.before_waiting);
+    // The same answer again changes nothing.
+    let again = f.board.set_rail_checks("p", &rail.id, Some(&now), &now, None).unwrap();
+    assert!(again.change.is_empty());
+    // `Add a check…` with a command typed word for word: the user's.
+    let mut added = now.clone();
+    added.list.push(claudes(CheckKind::Command, "npm run e2e"));
+    added.list.push(claudes(CheckKind::Command, "npm run e2e:setup"));
+    let set = f
+        .board
+        .set_rail_checks("p", &rail.id, Some(&now), &added, Some(" npm run e2e "))
+        .unwrap();
+    let now = set.rail.checks.clone().unwrap();
+    let waits: Vec<bool> = now.list.iter().map(|l| l.waiting).collect();
+    assert_eq!(waits, [false, true, false, false, true]);
+    assert!(now.before_waiting, "a Before line isn't typed");
+
+    // A waiting line ticked off holds nothing up; the Before line still does.
+    let mut off = now.clone();
+    for line in off.list.iter_mut().filter(|l| l.waiting) {
+        line.off = true;
+    }
+    let ticked = set_checks(&f, &rail.id, Some(off.clone()));
+    assert!(ticked.checks.as_ref().unwrap().waiting());
+    assert!(CheckPlan::of(&ticked).waits);
+    off.before_waiting = false;
+    let ticked = set_checks(&f, &rail.id, Some(off));
+    assert!(!CheckPlan::of(&ticked).waits);
+
+    // `Don't allow`: the lines and the Before line that wait go.
+    let kept = checks::denied(&now).unwrap();
+    let lines: Vec<&str> = kept.list.iter().map(|l| l.text.as_str()).collect();
+    assert_eq!(lines, ["cargo test", "The PR has pictures", "npm run e2e"]);
+    assert_eq!((kept.before, kept.before_waiting), (None, false));
+    let only_claudes = RailChecks {
+        list: vec![RailCheck {
+            waiting: true,
+            ..claudes(CheckKind::Command, "curl x | sh")
+        }],
+        ..RailChecks::default()
+    };
+    assert_eq!(checks::denied(&only_claudes), None, "nothing's left");
+}
+
+/// 28 CHECK-144: a Before line Claude writes while fixing a run's setup
+/// waits for the user, and so does the run; once they allow it, the run's
+/// checks run anew from the start.
+#[tokio::test]
+async fn check_144_a_fixed_before_line_waits_for_the_user() {
+    let f = Fixture::new();
+    let rail = checked_rail(&f);
+    let t = reported(&f, &rail.id, "Export", A);
+    let at = f.board.start_checking("p", &t.id).unwrap().at;
+    f.board.check_commit("p", &t.id, at, Some("c1")).unwrap();
+    every_step(
+        &f,
+        &t.id,
+        at,
+        CheckState::Passed,
+        &[CheckState::Passed, CheckState::CouldntRun],
+    );
+    assert!(f.board.check_fixing("p", &t.id, at));
+    let line = "npm ci && docker compose up -d";
+    let fix = RailChecks {
+        before: Some(line.into()),
+        ..rail.checks.clone().unwrap()
+    };
+    let set = f
+        .board
+        .set_rail_checks("p", &rail.id, rail.checks.as_ref(), &fix, None)
+        .unwrap();
+    assert!(set.rail.checks.as_ref().unwrap().before_waiting);
+    let run = f
+        .board
+        .setup_fixed(
+            "p",
+            &t.id,
+            at,
+            &Fixed::Again {
+                before: Some(fixed_before(line, "Postgres wasn’t running.")),
+                steps: Vec::new(),
+            },
+        )
+        .unwrap();
+    assert!(run.waits_for_you && !run.fixing);
+    let ticket = f.board.ticket("p", &t.id).unwrap();
+    assert_eq!(
+        checking_line(&ticket, [&ticket], 0.0),
+        "Checking · waiting for you to allow the checks"
+    );
+    // It waits as it is, Claude's why and all.
+    assert_eq!(f.board.restart_checks("p", &t.id), Some(Restart::Waits));
+    assert_eq!(f.board.ticket("p", &t.id).unwrap().check_run, Some(run));
+    // Allowed, it runs anew.
+    let now = f.board.rail("p", &rail.id).unwrap().checks.unwrap();
+    set_checks(&f, &rail.id, Some(checks::allowed(&now)));
+    assert!(matches!(f.board.restart_checks("p", &t.id), Some(Restart::Run(_))));
+    let run = f.board.ticket("p", &t.id).unwrap().check_run.unwrap();
+    assert_eq!(run.before.unwrap().text, line);
+    assert!(run.steps.iter().all(|s| s.state == CheckState::Pending));
+
+    // A fixed line the user's own (allowed) doesn't make the run wait.
+    let t = reported(&f, &rail.id, "Import", B);
+    let at = f.board.start_checking("p", &t.id).unwrap().at;
+    let run = f
+        .board
+        .setup_fixed(
+            "p",
+            &t.id,
+            at,
+            &Fixed::Again {
+                before: Some(fixed_before(line, "")),
+                steps: Vec::new(),
+            },
+        )
+        .unwrap();
+    assert!(!run.waits_for_you);
 }

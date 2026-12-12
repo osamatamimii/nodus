@@ -311,6 +311,8 @@ pub fn checks_of(answer: &Map<String, Value>) -> RailChecks {
         before: line(answer, "before", RailChecks::BEFORE_MAX),
         from: line(answer, "from", RailChecks::FROM_MAX),
         list,
+        // CHECK-141: the board makes Claude's lines wait as it takes them.
+        before_waiting: false,
         extra: Map::new(),
     }
 }
@@ -553,6 +555,7 @@ mod tests {
             before: Some("npm ci".into()),
             ci: true,
             from: Some("package.json".into()),
+            before_waiting: false,
             extra: Map::new(),
         }
     }

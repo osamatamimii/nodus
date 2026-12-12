@@ -420,7 +420,7 @@ impl Board {
                 .latest_session()
                 .filter(|s| board.nodes.get(*s).is_some_and(|n| !n.archived))?
                 .to_owned();
-            let prompt = text::retry_prompt(ticket, failure, super::checks::checks_run(board, ticket), None);
+            let prompt = text::retry_prompt(ticket, failure, super::checks::told_to_run(board, ticket), None);
             let t = board.tickets.get_mut(ticket_id)?;
             t.status = TicketStatus::Working;
             t.tries = 2;

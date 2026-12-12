@@ -258,7 +258,8 @@ impl Nodus {
             match self.inner.board.restart_checks(project_id, &ticket_id) {
                 Some(Restart::Run(at)) => self.begin_checks(project_id, &ticket_id, at),
                 Some(Restart::Done) => self.act_on_outputs(project_id, &ticket_id).await,
-                None => {}
+                // CHECK-142: it waits for the user to allow its rail's checks.
+                Some(Restart::Waits) | None => {}
             }
         }
     }
@@ -293,9 +294,17 @@ impl Nodus {
     /// checks, then, in the project's turn, its Before line and each
     /// command, while CI is read (CHECK-042); once they passed, the wait for
     /// CI (part B); then its end. It stops as soon as the ticket isn't on
-    /// this run any more.
+    /// this run any more. CHECK-142: a run that waits for the user to allow
+    /// its rail's checks runs nothing.
     async fn run_checks(&self, project_id: &str, ticket_id: &str, at: f64) {
         let board = &self.inner.board;
+        let waits = board
+            .ticket(project_id, ticket_id)
+            .and_then(|t| t.check_run)
+            .is_none_or(|r| r.at != at || r.waits_for_you);
+        if waits {
+            return;
+        }
         let Some(dir) = self.check_dir(project_id, ticket_id) else {
             return;
         };
@@ -487,7 +496,9 @@ impl Nodus {
     /// then that line runs, and the commands it was for and those that
     /// couldn't run run again, no try spent. One it was for that still
     /// doesn't pass couldn't run. Claude's run failing changes nothing. At
-    /// most once a run. None once the ticket isn't on this run any more.
+    /// most once a run. None once the ticket isn't on this run any more, or
+    /// once it waits for the user to allow the line Claude wrote
+    /// (CHECK-144): it runs anew once they do.
     async fn fix_setup(&self, project_id: &str, ticket_id: &str, at: f64, dir: &Path) -> Option<()> {
         let board = &self.inner.board;
         let run = board
@@ -504,6 +515,9 @@ impl Nodus {
             self.ask_for_setup(project_id, &run, dir).await
         };
         let again = board.setup_fixed(project_id, ticket_id, at, &fixed)?;
+        if again.waits_for_you {
+            return None;
+        }
         let Fixed::Again { steps, .. } = fixed else {
             return Some(());
         };
@@ -559,7 +573,7 @@ impl Nodus {
                 before: fix.before.clone(),
                 ..was.clone().unwrap_or_default()
             };
-            if let Ok(set) = board.set_rail_checks(project_id, &run.rail, was.as_ref(), &claude)
+            if let Ok(set) = board.set_rail_checks(project_id, &run.rail, was.as_ref(), &claude, None)
                 && !set.change.is_empty()
             {
                 self.emit(Event::RailSetupFixed {

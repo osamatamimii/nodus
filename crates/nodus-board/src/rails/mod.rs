@@ -1059,7 +1059,7 @@ impl Board {
                 .latest_session()
                 .filter(|s| board.nodes.get(*s).is_some_and(|n| !n.archived))
                 .map(str::to_owned);
-            let prompt = text::user_retry_prompt(&ticket, note, checks::checks_run(board, &ticket));
+            let prompt = text::user_retry_prompt(&ticket, note, checks::told_to_run(board, &ticket));
             let t = board.tickets.get_mut(ticket_id).expect("just found");
             t.reason = None;
             match session {

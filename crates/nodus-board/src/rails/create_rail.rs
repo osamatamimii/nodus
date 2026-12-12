@@ -101,6 +101,7 @@ fn pace(args: &Value) -> Result<u32, String> {
 
 /// 28 CHECK-036: `checks`, `{ before?, commands? }`, as a rail keeps them
 /// (CHECK-007): a Before line and shell lines. None when there are none.
+/// CHECK-141: they're Claude's, so each waits for the user to allow it.
 fn checks(args: &Value) -> Result<Option<RailChecks>, String> {
     let given = match args.get("checks") {
         None | Some(Value::Null) => return Ok(None),
@@ -128,7 +129,7 @@ fn checks(args: &Value) -> Result<Option<RailChecks>, String> {
         before,
         ..RailChecks::default()
     };
-    super::checks::cleaned(&given, None)
+    super::checks::cleaned(&super::checks::from_claude(&given), None)
 }
 
 fn brain(args: &Value) -> Result<bool, String> {

@@ -361,10 +361,13 @@ fn job_of(drafted: &DraftedRail) -> (Option<String>, Option<String>) {
 }
 
 /// 28 CHECK-083: a drafted rail's checks as `rails:change` keeps them, with
-/// new ids; none when it has none.
+/// new ids; none when it has none. CHECK-141: they're Claude's, so each
+/// command and the Before line wait for the user to allow them.
 fn checks_of(drafted: &DraftedRail) -> Option<RailChecks> {
     let checks = drafted.checks.as_ref()?;
-    super::checks::cleaned(checks, None).ok().flatten()
+    super::checks::cleaned(&super::checks::from_claude(checks), None)
+        .ok()
+        .flatten()
 }
 
 /// A rail's mode as a draft sets it: given a brain, it's `brain` with no

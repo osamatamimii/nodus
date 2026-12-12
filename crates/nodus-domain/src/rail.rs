@@ -361,6 +361,10 @@ pub struct RailCheck {
     /// Ticked off: it stays in the list and doesn't run.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub off: bool,
+    /// Only `true`, and only on a command: Claude wrote it, and it waits
+    /// for the user to allow it before it first runs (CHECK-140).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waiting: bool,
     /// Fields this version doesn't know, written back as they were read.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -382,6 +386,7 @@ impl RailCheck {
             ci_only: false,
             careful: false,
             off: false,
+            waiting: false,
             extra: Map::new(),
         }
     }
@@ -462,6 +467,10 @@ pub struct RailChecks {
     /// What Claude read them from, in a few words (CHECK-101).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
+    /// Only `true`, and only with a Before line: Claude wrote it, and it
+    /// waits for the user to allow it before it first runs (CHECK-140).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub before_waiting: bool,
     /// Fields this version doesn't know, written back as they were read.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -478,6 +487,12 @@ impl RailChecks {
     /// for CI.
     pub fn any(&self) -> bool {
         !self.list.is_empty() || self.ci
+    }
+
+    /// CHECK-140: whether a command or the Before line waits for the user
+    /// to allow it.
+    pub fn waiting(&self) -> bool {
+        (self.before_waiting && self.before.is_some()) || self.list.iter().any(|c| c.waiting)
     }
 }
 
@@ -612,6 +627,10 @@ pub struct CheckRun {
     /// setup…` (CHECK-107, CHECK-111).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fixing: bool,
+    /// Only `true`: nothing runs, since the rail's checks wait for the
+    /// user to allow commands Claude wrote (CHECK-142).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waits_for_you: bool,
 }
 
 impl CheckRun {

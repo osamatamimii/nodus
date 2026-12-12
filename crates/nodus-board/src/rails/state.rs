@@ -253,6 +253,7 @@ mod tests {
                 end: None,
                 ended_at: None,
                 fixing: false,
+                waits_for_you: false,
             }),
             ..ticket("t", 41, "code")
         };

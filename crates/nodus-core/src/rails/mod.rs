@@ -1091,7 +1091,7 @@ impl RailsApi<'_> {
                 let _step = inner.rails.step.lock().await;
                 inner
                     .board
-                    .set_rail_checks(project_id, rail_id, asked.rail.checks.as_ref(), &checks)
+                    .set_rail_checks(project_id, rail_id, asked.rail.checks.as_ref(), &checks, None)
                     .on(CHANNEL)
             })
             .await?;
@@ -1166,9 +1166,11 @@ impl RailsApi<'_> {
                         .map_err(failed)?
                 };
                 let _step = inner.rails.step.lock().await;
+                // CHECK-141: a command the user typed word for word is theirs.
+                let typed = add.then_some(words.as_str());
                 inner
                     .board
-                    .set_rail_checks(project_id, rail_id, was, &checks)
+                    .set_rail_checks(project_id, rail_id, was, &checks, typed)
                     .on(CHANNEL)
             })
             .await?;
@@ -1358,7 +1360,8 @@ impl RailsApi<'_> {
             .on_core(async {
                 let _step = self.nodus.inner.rails.step.lock().await;
                 let ticket = self.nodus.inner.board.check_again(project_id, ticket_id).on(CHANNEL)?;
-                if let Some(run) = &ticket.check_run {
+                // CHECK-142: not while the rail's checks wait for the user.
+                if let Some(run) = ticket.check_run.as_ref().filter(|r| !r.waits_for_you) {
                     self.nodus.begin_checks(project_id, ticket_id, run.at);
                 }
                 Ok::<_, CommandError>(ticket)
