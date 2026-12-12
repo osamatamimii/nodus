@@ -88,8 +88,9 @@
 //!                                                  rail | told, bit, text, link, x, y, w, h}]}]
 //!                                                  (RAIL-187's, parts as drawn in the lane; checks
 //!                                                  28 CHECK-105's), job: the rail whose What it
-//!                                                  does… is up | null, checks: {buttons: [{rail,
-//!                                                  text, x, y, w, h}] (CHECK-100), work: {rail:
+//!                                                  does… is up | null, checks: {pace: [{rail,
+//!                                                  text, x, y, w, h}] (RAIL-023's buttons, which
+//!                                                  `Checks…` opens the menu under), work: {rail:
 //!                                                  Claude's words in its footer} (CHECK-107), menu:
 //!                                                  {rail, hot, asking: add | change | null, field:
 //!                                                  {text, focused} | null, box: {x, y, w, h}, rows:

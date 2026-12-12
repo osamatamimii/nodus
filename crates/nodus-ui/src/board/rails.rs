@@ -400,8 +400,8 @@ pub(crate) struct RailsUi {
     pub grow: super::rail_grow::Growing,
     /// RAIL-187…RAIL-189: the sentences set-up rails explain themselves in.
     pub sentence: super::rail_sentence::Sentences,
-    /// 28 CHECK-100…CHECK-107: the checks buttons, the checks menu and
-    /// Claude's work on rails' checks.
+    /// 28 CHECK-101…CHECK-107: the pace buttons the checks menu opens
+    /// under, the checks menu and Claude's work on rails' checks.
     pub checks: super::rail_checks::ChecksUi,
 }
 
@@ -1127,9 +1127,10 @@ impl BoardCanvas {
         }
     }
 
-    /// RAIL-023: the paces, ticked, then who works its tickets: the pace
-    /// button's menu, and who works them and the pace in its sentence
-    /// (RAIL-189). A pick is a step for ⌘Z (RAIL-186).
+    /// RAIL-023: the paces, ticked, then who works its tickets, then
+    /// `Checks…`: the pace button's menu, and who works them and the pace
+    /// in its sentence (RAIL-189). A pace or a worker is a step for ⌘Z
+    /// (RAIL-186).
     pub(crate) fn pace_items(&self, id: &str, me: &WeakEntity<BoardCanvas>) -> Vec<MenuItem> {
         let Some(rail) = self.rail(id) else {
             return Vec::new();
@@ -1170,6 +1171,16 @@ impl BoardCanvas {
                     c.rail_step(&id, cx, |c, cx| c.change_rail(&id, patch, cx));
                 },
             ));
+        }
+        // RAIL-023: while a session works its tickets, `Checks…` opens the
+        // checks menu under the pace button (28 CHECK-101), also on a rail
+        // with none, so it can get some.
+        if rail.processor != RailProcessor::None && !self.checks_locked() {
+            let id = id.to_owned();
+            items.push(MenuItem::Separator);
+            items.push(choice(me, "Checks…".to_owned(), false, move |c, cx| {
+                c.open_checks_from_pace(&id, cx);
+            }));
         }
         items
     }

@@ -1,13 +1,13 @@
-//! A rail's checks on the board (spec 28 part E): the checks button in its
-//! header (CHECK-100), the checks menu it and the sentence's checks parts
-//! open, with its ticks, its field for Claude and `No checks`
-//! (CHECK-101…CHECK-104), `Add checks` (CHECK-106), Claude's look in the
-//! footer while Claude works on them (CHECK-107), and Claude's checks
-//! landing: an answer of `rails:draft-checks` or `rails:change-checks`, or
-//! `ev:rail-setup-fixed` (CHECK-087, CHECK-088). The menu asks the user to
-//! allow the commands Claude wrote before they first run (CHECK-143). The
-//! header and footer are drawn in `cards/rail.rs`, the chip's ring and bar
-//! in `cards/ticket.rs`.
+//! A rail's checks on the board (spec 28 part E): the checks menu that
+//! `Checks…` in the pace menu (23 RAIL-023) and the sentence's checks
+//! parts open, with its ticks, its field for Claude and `No checks`
+//! (CHECK-101…CHECK-104), `Add checks` (CHECK-106), Claude's look under
+//! the status bar while Claude works on them (CHECK-107), and Claude's
+//! checks landing: an answer of `rails:draft-checks` or
+//! `rails:change-checks`, or `ev:rail-setup-fixed` (CHECK-087, CHECK-088).
+//! The menu asks the user to allow the commands Claude wrote before they
+//! first run (CHECK-143). The header and status bar are drawn in
+//! `cards/rail.rs`, the chip's ring and bar in `cards/ticket.rs`.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -119,41 +119,6 @@ pub fn footer_words(checks: Option<&RailChecks>) -> String {
     }
 }
 
-/// CHECK-100: the checks button's words: `3 checks`, `1 check`, or `Checks
-/// off` with none ticked on.
-pub fn button_label(checks: &RailChecks) -> String {
-    match checks::ticked_on(checks) {
-        0 => "Checks off".to_owned(),
-        1 => "1 check".to_owned(),
-        n => format!("{n} checks"),
-    }
-}
-
-/// CHECK-100: the button's words where its line doesn't fit the lane.
-pub fn short_label(checks: &RailChecks) -> String {
-    format!("✓ {}", checks::ticked_on(checks))
-}
-
-/// CHECK-113: a read-only board's button's tooltip: a line each check
-/// that's on (the Before line first), CI's while it waits for it.
-pub fn tooltip_lines(checks: &RailChecks) -> String {
-    let mut lines: Vec<String> = Vec::new();
-    if let Some(before) = checks.before.as_deref().map(js::trim).filter(|b| !b.is_empty()) {
-        lines.push(format!("Before: {before}"));
-    }
-    lines.extend(checks.list.iter().filter(|c| !c.off).map(|c| match c.kind {
-        CheckKind::Command => c.text.clone(),
-        CheckKind::Agent => format!("✦ {}", c.text),
-    }));
-    if checks.ci {
-        lines.push(CI_ROW.to_owned());
-    }
-    if lines.is_empty() {
-        return "Checks off".to_owned();
-    }
-    lines.join("\n")
-}
-
 /// CHECK-100, CHECK-134: whether a rail shows its checks: it has some and
 /// works its tickets with a session.
 pub fn shows_checks(rail: &BoardRail) -> bool {
@@ -189,8 +154,8 @@ pub(crate) enum Pick {
 }
 
 /// CHECK-101: what can be picked, in order: each line, CI, then `Add a
-/// check…`, `Change them…` and `No checks`; with the field up (CHECK-102),
-/// the lines and CI.
+/// check…`, `Change them…` and, on a rail with checks, `No checks`; with
+/// the field up (CHECK-102), the lines and CI.
 pub(crate) fn picks(checks: Option<&RailChecks>, asking: bool) -> Vec<Pick> {
     let mut out: Vec<Pick> = checks
         .into_iter()
@@ -199,7 +164,10 @@ pub(crate) fn picks(checks: Option<&RailChecks>, asking: bool) -> Vec<Pick> {
         .collect();
     out.push(Pick::Ci);
     if !asking {
-        out.extend([Pick::Add, Pick::Change, Pick::NoChecks]);
+        out.extend([Pick::Add, Pick::Change]);
+        if checks.is_some_and(RailChecks::any) {
+            out.push(Pick::NoChecks);
+        }
     }
     out
 }
@@ -283,8 +251,9 @@ pub(crate) struct ChecksField {
 /// moves.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Anchor {
-    /// The rail's checks button, as last drawn (CHECK-100).
-    Button,
+    /// The rail's pace button, as last drawn, which `Checks…` in its menu
+    /// opens it under (23 RAIL-023).
+    Pace,
     /// A part of the rail's sentence (CHECK-105): its left, top and height,
     /// in the rail's units.
     Part(f64, f64, f64),
@@ -317,7 +286,7 @@ pub(crate) struct ChecksUi {
     /// CHECK-104: the lines that came in with Claude's checks, by rail and
     /// line, since when.
     pub landed: HashMap<(String, String), Instant>,
-    /// CHECK-100: each rail's checks button as last drawn, in window px.
+    /// RAIL-023: each rail's pace button as last drawn, in window px.
     pub buttons: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     /// The menu as last drawn, in canvas px: its box, and its rows' (the
     /// field's as `field`).
@@ -332,16 +301,18 @@ impl BoardCanvas {
         self.rails_locked() || self.checks_off
     }
 
-    /// CHECK-100: a press on a rail's checks button opens the menu under it.
-    pub(crate) fn open_checks_from_button(&mut self, rail: &str, cx: &mut Context<'_, Self>) {
-        self.open_checks_menu(rail, Anchor::Button, cx);
+    /// RAIL-023: `Checks…` in a rail's pace menu opens the checks menu
+    /// under its pace button, also on a rail with no checks, so it can get
+    /// some.
+    pub(crate) fn open_checks_from_pace(&mut self, rail: &str, cx: &mut Context<'_, Self>) {
+        self.open_checks_menu(rail, Anchor::Pace, cx);
     }
 
     /// Where what a rail's menu opened under is now: its left, top and
     /// bottom, in canvas px.
     fn anchor_box(&self, rail: &str, anchor: Anchor) -> Option<(f32, f32, f32)> {
         match anchor {
-            Anchor::Button => {
+            Anchor::Pace => {
                 let b = self.rails.checks.buttons.borrow().get(rail).copied()?;
                 let (x, y) = self.local(b.origin);
                 let h = f64::from(f32::from(b.size.height));
@@ -455,9 +426,12 @@ impl BoardCanvas {
         let Some(rail) = self.rails.checks.menu.as_ref().map(|m| m.rail.clone()) else {
             return;
         };
-        let Some(had) = self.rail(&rail).and_then(|r| r.checks.clone()) else {
+        let Some(found) = self.rail(&rail) else {
             return;
         };
+        // RAIL-023: a rail with none starts from none.
+        let has = found.checks.as_ref().is_some_and(RailChecks::any);
+        let had = found.checks.clone().unwrap_or_default();
         match pick {
             Pick::Line(id) => self.set_checks(&rail, Some(checks::ticked(&had, &id)), cx),
             Pick::Ci => {
@@ -474,7 +448,9 @@ impl BoardCanvas {
             }
             Pick::NoChecks => {
                 self.close_checks_menu(window, cx);
-                self.set_checks(&rail, None, cx);
+                if has {
+                    self.set_checks(&rail, None, cx);
+                }
             }
         }
     }
@@ -657,15 +633,17 @@ impl BoardCanvas {
         self.rails.checks.drawn = None;
         self.rails.checks.rows.clear();
         let menu = self.rails.checks.menu.as_ref()?;
-        // Its rail went, lost its checks, or can't change here any more.
+        // Its rail went, no session works its tickets any more, or it can't
+        // change here any more. One with no checks keeps it (RAIL-023).
         let Some(rail) = self
             .rail(&menu.rail)
-            .filter(|r| shows_checks(r) && !self.checks_locked())
+            .filter(|r| r.processor != RailProcessor::None && !self.checks_locked())
             .cloned()
         else {
             self.rails.checks.menu = None;
             return None;
         };
+        let has = rail.checks.as_ref().is_some_and(RailChecks::any);
         let checks = rail.checks.clone().unwrap_or_default();
         let (anchor, hot, serial, asking) = (menu.anchor, menu.hot.clone(), menu.serial, menu.asking);
         // It goes with what opened it as the board moves.
@@ -699,9 +677,16 @@ impl BoardCanvas {
         let footer_lines = ticket::title_lines(&footer, f64::from(inner_w - ROW_PAD_L - ROW_PAD_R), 6, &small);
         let before = checks.before.as_deref().map(js::trim).filter(|b| !b.is_empty());
         let lines_h: f32 = checks.list.iter().map(line_h).sum();
+        // `Add a check…`, `Change them…` and, with checks, `No checks`.
+        let tail_rows: &[(&str, Pick, &str, Icon)] = &[
+            ("add", Pick::Add, ADD, Icon::Plus),
+            ("change", Pick::Change, CHANGE, Icon::Sparkles),
+            ("none", Pick::NoChecks, NO_CHECKS, Icon::Trash2),
+        ];
+        let tail_rows = if has { tail_rows } else { &tail_rows[..2] };
         let tail_h = match asking {
             Some(_) => FIELD_PAD * 2.0 + FIELD_H,
-            None => 3.0 * ROW_H,
+            None => tail_rows.len() as f32 * ROW_H,
         };
         // CHECK-143: the ask, while Claude's commands wait: its words, the
         // commands (scrolling past 5 lines) and its buttons.
@@ -777,8 +762,8 @@ impl BoardCanvas {
         if asking.is_some() {
             rows.push(("field".to_owned(), (inner_x, row_y + FIELD_PAD, inner_w, FIELD_H)));
         } else {
-            for (i, part) in ["add", "change", "none"].into_iter().enumerate() {
-                rows.push((part.to_owned(), (inner_x, row_y + i as f32 * ROW_H, inner_w, ROW_H)));
+            for (i, (part, ..)) in tail_rows.iter().enumerate() {
+                rows.push(((*part).to_owned(), (inner_x, row_y + i as f32 * ROW_H, inner_w, ROW_H)));
             }
         }
         self.rails.checks.rows = rows;
@@ -1088,20 +1073,11 @@ impl BoardCanvas {
             );
         } else {
             // ⌘Z puts back what `No checks` takes away, so it isn't a danger row.
-            for (pick, label, glyph) in [
-                (Pick::Add, ADD, Icon::Plus),
-                (Pick::Change, CHANGE, Icon::Sparkles),
-                (Pick::NoChecks, NO_CHECKS, Icon::Trash2),
-            ] {
+            for (part, pick, label, glyph) in tail_rows.iter().cloned() {
                 let lit = hot.as_ref() == Some(&pick);
                 let color = if lit { t.text_on_accent } else { t.text_primary };
-                let id = match pick {
-                    Pick::Add => "rail-checks-add",
-                    Pick::Change => "rail-checks-change",
-                    _ => "rail-checks-none",
-                };
                 body.push(
-                    row(id.to_owned(), pick, lit)
+                    row(format!("rail-checks-{part}"), pick, lit)
                         .h(px(ROW_H))
                         .text_color(color)
                         .child(slot(Some(icon(glyph, 14., 2., color).into_any_element())))
@@ -1181,23 +1157,23 @@ impl BoardCanvas {
     }
 
     /// The driver's `rails-ui` `checks` (automation.rs), in window points:
-    /// each rail's checks button as last drawn and what it says, Claude's
+    /// each rail's pace button as last drawn and what it says, Claude's
     /// work on each, the menu: its rail, lit row, field and rows' boxes,
     /// and the lines each rail asks the user to allow.
     pub(crate) fn checks_report(&self, window: &Window, cx: &gpui::App) -> serde_json::Value {
         use serde_json::json;
         let (ox, oy) = (f32::from(self.bounds.origin.x), f32::from(self.bounds.origin.y));
-        let buttons: Vec<serde_json::Value> = self
+        let pace: Vec<serde_json::Value> = self
             .rails
             .checks
             .buttons
             .borrow()
             .iter()
-            .filter(|(rail, _)| self.rail(rail).is_some_and(shows_checks))
+            .filter_map(|(rail, b)| Some((self.rail(rail)?, b)))
             .map(|(rail, b)| {
                 json!({
-                    "rail": rail,
-                    "text": self.rail(rail).and_then(|r| r.checks.as_ref()).map(button_label),
+                    "rail": rail.id,
+                    "text": super::rails::pace_label(rail),
                     "x": f32::from(b.origin.x), "y": f32::from(b.origin.y),
                     "w": f32::from(b.size.width), "h": f32::from(b.size.height),
                 })
@@ -1259,7 +1235,7 @@ impl BoardCanvas {
                     .collect()
             })
             .unwrap_or_default();
-        json!({ "buttons": buttons, "work": work, "menu": menu, "waiting": waiting })
+        json!({ "pace": pace, "work": work, "menu": menu, "waiting": waiting })
     }
 }
 
@@ -1295,18 +1271,11 @@ mod tests {
     }
 
     #[test]
-    fn check_100_the_button_counts_whats_on() {
+    fn check_100_a_rail_shows_its_checks_while_a_session_works_it() {
         let mut c = checks();
-        assert_eq!(
-            (button_label(&c), short_label(&c)),
-            ("3 checks".to_owned(), "✓ 3".to_owned())
-        );
         c.ci = false;
-        c.list[1].off = true;
-        assert_eq!(button_label(&c), "1 check");
         c.list[0].off = true;
-        assert_eq!(button_label(&c), "Checks off");
-        // A rail shows them while it has some and works with a session.
+        c.list[1].off = true;
         let mut rail = BoardRail::new("r", "Building", 0.0, 0.0, 0.0);
         assert!(!shows_checks(&rail));
         rail.checks = Some(c);
@@ -1384,22 +1353,11 @@ mod tests {
     }
 
     #[test]
-    fn check_107_check_113_the_footers_words_and_a_read_only_tooltip() {
+    fn check_107_the_words_under_the_status_bar() {
         assert_eq!(work_words(Some(Work::Choosing), true), Some("Choosing checks…"));
         assert_eq!(work_words(Some(Work::Adding), false), Some("Adding a check…"));
         assert_eq!(work_words(Some(Work::Changing), false), Some("Changing the checks…"));
         assert_eq!(work_words(None, true), Some("Fixing the setup…"));
         assert_eq!(work_words(None, false), None);
-        let mut c = checks();
-        assert_eq!(
-            tooltip_lines(&c),
-            "Before: npm ci\ncargo test --workspace\n✦ The PR shows it in light and dark\nCI on the pull request"
-        );
-        c.list[0].off = true;
-        c.ci = false;
-        c.before = None;
-        assert_eq!(tooltip_lines(&c), "✦ The PR shows it in light and dark");
-        c.list[1].off = true;
-        assert_eq!(tooltip_lines(&c), "Checks off");
     }
 }

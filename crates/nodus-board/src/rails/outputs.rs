@@ -1,6 +1,6 @@
 //! What a rail does with a finished ticket (RAIL-065, RAIL-100…RAIL-108):
 //! the ticket done, its arrows' transfers kept right, a ticket moved or
-//! copied to the next rail, a line on a sticky note, and the footer's
+//! copied to the next rail, a line on a sticky note, and the status bar's
 //! counts.
 
 use std::collections::HashMap;
@@ -289,7 +289,7 @@ pub fn add_line(text: &str, line: &str) -> Option<String> {
     (utf16_len(&joined) <= NOTE_MAX_CHARS).then_some(joined)
 }
 
-/// RAIL-025, RAIL-108: what a rail's footer counts.
+/// RAIL-025, RAIL-108: what a rail's status bar counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FooterCounts {
     /// Its tickets and the places of those that moved on.
@@ -301,17 +301,6 @@ pub struct FooterCounts {
     pub checking: usize,
     pub waiting: usize,
     pub need_you: usize,
-}
-
-impl FooterCounts {
-    /// The share finished, for the progress bar.
-    pub fn share(&self) -> f64 {
-        if self.total == 0 {
-            0.0
-        } else {
-            self.finished as f64 / self.total as f64
-        }
-    }
 }
 
 /// RAIL-108: a rail's counts.
@@ -329,86 +318,79 @@ pub fn footer_counts(rail: &BoardRail, tickets: &Tickets<'_>) -> FooterCounts {
     }
 }
 
-/// RAIL-025: the footer's line: `1 of 5 moved on · 2 running · 1 checking
-/// · 2 waiting`, `… done` on a rail with no arrow to another rail, `No
-/// tickets yet` with none. The `need you` part is drawn in the waiting
-/// status colour. 28 CHECK-107: the checking tickets after the running.
-pub fn footer_text(counts: &FooterCounts, moves_on: bool) -> String {
-    if counts.total == 0 {
-        return "No tickets yet".to_owned();
-    }
-    let mut out = format!(
-        "{} of {} {}",
-        counts.finished,
-        counts.total,
-        if moves_on { "moved on" } else { "done" }
-    );
-    if counts.running > 0 {
-        out.push_str(&format!(" · {} running", counts.running));
-    }
-    if counts.checking > 0 {
-        out.push_str(&format!(" · {} checking", counts.checking));
-    }
-    if counts.waiting > 0 {
-        out.push_str(&format!(" · {} waiting", counts.waiting));
-    }
-    if counts.need_you > 0 {
-        out.push_str(&footer_need_you(counts.need_you));
-    }
-    out
+/// RAIL-025: a state the status bar has a segment for, in its order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusPart {
+    Finished,
+    Checking,
+    Working,
+    NeedsYou,
+    UpNext,
 }
 
-/// RAIL-025: the footer's line in the ways it may be said, longest first,
-/// each as (the counts, the `need you` part drawn in the waiting colour):
-/// all of it; then without the waiting count; then without the checking
-/// one (28 CHECK-107); then without the running one; then `3 of 10`; then
-/// the `need you` part alone. The window draws the first that fits the
-/// lane, so `need you` is the last to go.
-pub fn footer_lines(counts: &FooterCounts, moves_on: bool) -> Vec<(String, String)> {
-    let need = if counts.need_you > 0 {
-        footer_need_you(counts.need_you)
-    } else {
-        String::new()
-    };
-    if counts.total == 0 {
-        return vec![("No tickets yet".to_owned(), String::new())];
+/// RAIL-025: how far apart the status bar's segments are, and the least
+/// one is drawn, so a lone ticket's still shows on a long rail.
+pub const STATUS_GAP: f64 = 2.0;
+pub const STATUS_MIN: f64 = 4.0;
+
+/// RAIL-025: the status bar's segments, one for each state with tickets,
+/// in its order, with their counts. None for a rail with no tickets and
+/// nothing moved on, which has no bar (RAIL-026).
+pub fn status_parts(counts: &FooterCounts) -> Vec<(StatusPart, usize)> {
+    [
+        (StatusPart::Finished, counts.finished),
+        (StatusPart::Checking, counts.checking),
+        (StatusPart::Working, counts.running),
+        (StatusPart::NeedsYou, counts.need_you),
+        (StatusPart::UpNext, counts.waiting),
+    ]
+    .into_iter()
+    .filter(|(_, n)| *n > 0)
+    .collect()
+}
+
+/// RAIL-025: each segment's width in a bar `room` wide, sized by its count,
+/// [`STATUS_GAP`] apart: each gets [`STATUS_MIN`] and its share of the
+/// rest, so together they fill the bar.
+pub fn status_widths(parts: &[(StatusPart, usize)], room: f64) -> Vec<f64> {
+    let total: usize = parts.iter().map(|(_, n)| n).sum();
+    if total == 0 {
+        return Vec::new();
     }
-    let without = |running: bool, checking: bool, waiting: bool| FooterCounts {
-        running: if running { counts.running } else { 0 },
-        checking: if checking { counts.checking } else { 0 },
-        waiting: if waiting { counts.waiting } else { 0 },
-        need_you: 0,
-        ..*counts
-    };
-    let mut out: Vec<(String, String)> = Vec::new();
-    for (running, checking, waiting) in [
-        (true, true, true),
-        (true, true, false),
-        (true, false, false),
-        (false, false, false),
-    ] {
-        let line = (
-            footer_text(&without(running, checking, waiting), moves_on),
-            need.clone(),
-        );
-        if !out.contains(&line) {
-            out.push(line);
-        }
-    }
-    out.push((format!("{} of {}", counts.finished, counts.total), need.clone()));
-    if !need.is_empty() {
-        out.push((String::new(), need.trim_start_matches(" · ").to_owned()));
-    }
-    out
+    let n = parts.len() as f64;
+    let free = (room - STATUS_GAP * (n - 1.0)).max(0.0);
+    let base = STATUS_MIN.min(free / n);
+    let rest = free - base * n;
+    parts
+        .iter()
+        .map(|(_, count)| base + rest * *count as f64 / total as f64)
+        .collect()
+}
+
+/// RAIL-025: the status bar's tooltip, the count of each state with
+/// tickets in the bar's order: `3 finished · 1 checking · 2 working · 1
+/// needs you · 3 up next` (`2 need you`). Empty with none.
+pub fn status_tip(counts: &FooterCounts) -> String {
+    status_parts(counts)
+        .into_iter()
+        .map(|(part, n)| match part {
+            StatusPart::Finished => format!("{n} finished"),
+            StatusPart::Checking => format!("{n} checking"),
+            StatusPart::Working => format!("{n} working"),
+            StatusPart::NeedsYou => footer_need_you(n).trim_start_matches(" · ").to_owned(),
+            StatusPart::UpNext => format!("{n} up next"),
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 /// 27 MOB-180: a rail's counts as the phone heads it with them, each part
 /// only when there are some: `2 waiting`, `1 working`, `1 needs you` (`3
 /// need you`) and `4 done`, or `4 moved on` on a rail with an arrow to
-/// another rail, as the footer says it (RAIL-025, RAIL-108). A checking
-/// ticket counts as working. Each comes with whether it's the `need you`
-/// part, drawn in the waiting status colour. With no tickets, `No tickets
-/// yet`.
+/// another rail, as the Mac's footer said it before its status bar
+/// (RAIL-025, RAIL-108). A checking ticket counts as working. Each comes
+/// with whether it's the `need you` part, drawn in the waiting status
+/// colour. With no tickets, `No tickets yet`.
 pub fn count_parts(counts: &FooterCounts, moves_on: bool) -> Vec<(String, bool)> {
     if counts.total == 0 {
         return vec![("No tickets yet".to_owned(), false)];
@@ -431,7 +413,7 @@ pub fn count_parts(counts: &FooterCounts, moves_on: bool) -> Vec<(String, bool)>
     .collect()
 }
 
-/// RAIL-025: the footer's last part, ` · 1 needs you` or ` · 3 need you`.
+/// RAIL-025: ` · 1 needs you` or ` · 3 need you`.
 pub fn footer_need_you(n: usize) -> String {
     if n == 1 {
         " · 1 needs you".to_owned()
@@ -440,13 +422,14 @@ pub fn footer_need_you(n: usize) -> String {
     }
 }
 
-/// RAIL-025, RAIL-091: a paused rail's footer: `Paused`, or `Paused at the
-/// usage limit · goes on at 2:00` in local time.
+/// RAIL-025, RAIL-091: what a paused rail says under its status bar:
+/// `Paused`, or `Paused at the usage limit · goes on at 2:00` in local
+/// time.
 pub fn paused_text(pause: &RailPause, now: f64) -> String {
     paused_lines(pause, now).remove(0)
 }
 
-/// RAIL-025: a paused rail's footer in the ways it may be said, longest
+/// RAIL-025: what a paused rail says, in the ways it may be said, longest
 /// first: `Paused at the usage limit · goes on at 2:00`, then `Paused ·
 /// goes on at 2:00` for a lane too narrow for it.
 pub fn paused_lines(pause: &RailPause, now: f64) -> Vec<String> {
@@ -464,17 +447,17 @@ pub fn paused_lines(pause: &RailPause, now: f64) -> Vec<String> {
     }
 }
 
-/// RAIL-025, TICKET-020, SRV-227: what a server rail's footer and its
-/// ready tickets' cards say while those tickets wait only for a host of
+/// RAIL-025, TICKET-020, SRV-227: what a server rail says under its status
+/// bar, and its ready tickets' cards say, while those tickets wait only for a host of
 /// another protocol to go.
 pub const WAITING_FOR_HOST: &str = "Waiting for nodus-host to restart";
 
-/// RAIL-025: that footer in the ways it may be said, longest first, for a
+/// RAIL-025: that line in the ways it may be said, longest first, for a
 /// lane too narrow for the first.
 pub const WAITING_FOR_HOST_LINES: [&str; 2] = [WAITING_FOR_HOST, "Waiting for nodus-host"];
 
-/// RAIL-025: that footer's tooltip, what to do, then a blank line and the
-/// counts it stands in for.
+/// RAIL-025: that line's tooltip, what to do, then a blank line and the
+/// status bar's counts (`status_tip`).
 pub fn waiting_for_host_tip(counts: &str) -> String {
     format!(
         "The server’s session host is from another version and hasn’t stopped yet, so no ticket starts. \
@@ -773,7 +756,7 @@ mod tests {
     }
 
     #[test]
-    fn rail_025_the_footer_counts_the_rails_tickets() {
+    fn rail_025_the_status_bar_counts_the_rails_tickets() {
         let code = rail("code");
         let mut moved = ticket("m", 1, "review");
         moved.passed = vec!["code".into()];
@@ -785,32 +768,48 @@ mod tests {
         let w2 = ticket("w2", 5, "code");
         let all = Tickets::new([&moved, &running, &running2, &w1, &w2]);
         let counts = footer_counts(&code, &all);
-        assert_eq!(footer_text(&counts, true), "1 of 5 moved on · 2 running · 2 waiting");
-        assert_eq!(counts.share(), 0.2);
-        // 28 CHECK-005, CHECK-107: a checking ticket is counted apart, and
-        // said after the running ones.
+        assert_eq!(status_tip(&counts), "1 finished · 2 working · 2 up next");
+        assert_eq!(
+            status_parts(&counts),
+            [
+                (StatusPart::Finished, 1),
+                (StatusPart::Working, 2),
+                (StatusPart::UpNext, 2)
+            ]
+        );
+        // 28 CHECK-005: a checking ticket is counted apart, before the
+        // working ones.
         running2.status = TicketStatus::Checking;
         let counts = footer_counts(&code, &Tickets::new([&moved, &running, &running2, &w1, &w2]));
         assert_eq!((counts.running, counts.checking), (1, 1));
-        assert_eq!(
-            footer_text(&counts, true),
-            "1 of 5 moved on · 1 running · 1 checking · 2 waiting"
-        );
-        running.status = TicketStatus::Checking;
-        let counts = footer_counts(&code, &Tickets::new([&moved, &running, &running2, &w1, &w2]));
-        assert_eq!(footer_text(&counts, true), "1 of 5 moved on · 2 checking · 2 waiting");
+        assert_eq!(status_tip(&counts), "1 finished · 1 checking · 1 working · 2 up next");
         let mut stuck = ticket("s", 6, "code");
         stuck.status = TicketStatus::NeedsYou;
         let counts = footer_counts(&code, &Tickets::new([&stuck]));
-        assert_eq!(footer_text(&counts, false), "0 of 1 done · 1 needs you");
+        assert_eq!(status_tip(&counts), "1 needs you");
+        // Every state, in the bar's order.
+        let all = FooterCounts {
+            total: 10,
+            finished: 3,
+            running: 2,
+            checking: 1,
+            waiting: 3,
+            need_you: 1,
+        };
+        assert_eq!(
+            status_tip(&all),
+            "3 finished · 1 checking · 2 working · 1 needs you · 3 up next"
+        );
         let two = FooterCounts {
             total: 3,
             finished: 1,
             need_you: 2,
             ..FooterCounts::default()
         };
-        assert_eq!(footer_text(&two, false), "1 of 3 done · 2 need you");
-        assert_eq!(footer_text(&FooterCounts::default(), true), "No tickets yet");
+        assert_eq!(status_tip(&two), "1 finished · 2 need you");
+        // RAIL-026: an empty rail has no bar.
+        assert!(status_parts(&FooterCounts::default()).is_empty());
+        assert_eq!(status_tip(&FooterCounts::default()), "");
         assert_eq!(
             paused_text(
                 &RailPause {
@@ -821,6 +820,30 @@ mod tests {
             ),
             "Paused"
         );
+    }
+
+    #[test]
+    fn rail_025_segments_are_sized_by_count_and_fill_the_bar() {
+        let parts = [
+            (StatusPart::Finished, 6),
+            (StatusPart::Working, 2),
+            (StatusPart::UpNext, 2),
+        ];
+        let widths = status_widths(&parts, 304.0);
+        // 300 between the gaps: 4 each, and the other 288 by count.
+        for (w, want) in widths.iter().zip([4.0 + 172.8, 4.0 + 57.6, 4.0 + 57.6]) {
+            assert!((w - want).abs() < 1e-9, "{widths:?}");
+        }
+        let sum: f64 = widths.iter().sum::<f64>() + STATUS_GAP * 2.0;
+        assert!((sum - 304.0).abs() < 1e-9);
+        // A lone ticket among many still shows.
+        let w = status_widths(&[(StatusPart::Finished, 500), (StatusPart::NeedsYou, 1)], 200.0);
+        assert!(w[1] >= STATUS_MIN && w[0] > w[1]);
+        assert_eq!(status_widths(&[(StatusPart::UpNext, 3)], 120.0), [120.0]);
+        assert!(status_widths(&[], 120.0).is_empty());
+        // Too narrow for the least: shared out evenly, never negative.
+        let w = status_widths(&parts, 10.0);
+        assert!(w.iter().all(|x| *x >= 0.0 && (*x - w[0]).abs() < 1e-9), "{w:?}");
     }
 
     /// 27 MOB-180: the phone heads a rail with its counts, those with none
@@ -861,42 +884,7 @@ mod tests {
     }
 
     #[test]
-    fn rail_025_a_narrow_footer_drops_the_other_counts_before_need_you() {
-        let counts = FooterCounts {
-            total: 10,
-            finished: 3,
-            running: 1,
-            checking: 1,
-            waiting: 4,
-            need_you: 1,
-        };
-        let lines = footer_lines(&counts, true);
-        let joined: Vec<String> = lines.iter().map(|(a, b)| format!("{a}{b}")).collect();
-        assert_eq!(
-            joined,
-            [
-                "3 of 10 moved on · 1 running · 1 checking · 4 waiting · 1 needs you",
-                "3 of 10 moved on · 1 running · 1 checking · 1 needs you",
-                "3 of 10 moved on · 1 running · 1 needs you",
-                "3 of 10 moved on · 1 needs you",
-                "3 of 10 · 1 needs you",
-                "1 needs you",
-            ]
-        );
-        assert!(lines.iter().all(|(_, need)| need.ends_with("1 needs you")));
-        // With nobody needed, the counts alone, each said once.
-        let calm = FooterCounts {
-            need_you: 0,
-            running: 0,
-            checking: 0,
-            ..counts
-        };
-        let lines: Vec<String> = footer_lines(&calm, false).into_iter().map(|(a, _)| a).collect();
-        assert_eq!(lines, ["3 of 10 done · 4 waiting", "3 of 10 done", "3 of 10"]);
-        assert_eq!(
-            footer_lines(&FooterCounts::default(), false),
-            [("No tickets yet".to_owned(), String::new())]
-        );
+    fn rail_025_a_narrow_lane_says_the_usage_limit_shorter() {
         let limit = RailPause {
             why: PauseWhy::Limit,
             until: Some(4.0 * 3_600_000.0),

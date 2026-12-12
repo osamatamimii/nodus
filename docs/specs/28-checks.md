@@ -256,7 +256,7 @@ Built in T-211. The rail's side is `nodus-ui` `rail_checks.rs` and `cards/rail.r
   - With a Before line, a row that can't be picked: `Before` (11/14, `text_tertiary`) and the line (11/14 mono, `text_secondary`), on one line cut with `…`, the whole line its tooltip.
   - A row a check, in the list's order, `✓` in its check slot while it's on: a command's text in 12/16 mono, one line cut with `…`, the whole command its tooltip; an agent check as `✦` (Claude's sparkle, 12 units) and its sentence, 13/18, up to two lines. A hint at the row's right says `CI only` or `careful` (11/14, `text_tertiary`). A `ciOnly` command on a rail that doesn't wait for CI is drawn at 50%, with the tooltip `Runs in CI only, and this rail doesn’t wait for CI`.
   - A separator, then `CI on the pull request`, `✓` while `ci` is on.
-  - A separator, then `Add a check…` (`Plus`), `Change them…` (`Sparkles`) and `No checks` (`Trash2`).
+  - A separator, then `Add a check…` (`Plus`), `Change them…` (`Sparkles`) and `No checks` (`Trash2`). On a rail with no checks (opened from `Checks…`, 23 RAIL-023), `No checks` is left out, and ticking CI or Claude's answer gives it its first.
   - A footer, 11/14 `text_tertiary`, wrapping: `Kept on this rail, not in the repository.`, and ` Claude read them from <from>.` when it has a `from`.
   - ↑, ↓ and Return pick as in the board's other menus. Esc, or a press outside it, closes it.
   - It goes with what opened it as the board pans and zooms.
@@ -302,7 +302,7 @@ Built in T-211. The rail's side is `nodus-ui` `rail_checks.rs` and `cards/rail.r
 
 ### A read-only board
 
-- **CHECK-113** A read-only board (18 SRV-028, RAIL-194) draws the checks button as plain words with no chevron, the checks as its tooltip (a line each), and the sentence's checks part with no underline and no menu. Its rails' menus have no `Add checks`, its tickets' no `Check again`. Bars and cards show as the board last was.
+- **CHECK-113** A read-only board (18 SRV-028, RAIL-194) draws the sentence's checks part with no underline and no menu. Its rails' menus have no `Add checks`, its tickets' no `Check again`. Bars and cards show as the board last was. Changed after 1.0.60 (T-216): it drew the header's checks button as plain words with no chevron, the checks as its tooltip (a line each); the button left the header (CHECK-100).
 
 ## Part F · Asking before Claude's commands run
 

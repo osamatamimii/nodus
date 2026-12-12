@@ -1,10 +1,10 @@
 //! A rail on the board (spec 23): a tinted lane with no edge or shadow
-//! (RAIL-020, RAIL-021), its header with the name, mode and pace
-//! (RAIL-022, RAIL-023), its tickets drawn as a diagram with the arrows
-//! between them and the places of those that moved on (RAIL-040…RAIL-048),
-//! the dashed chips of tickets Claude is preparing for it and of those it
-//! couldn't (TICKET-066, TICKET-067), the footer with its progress
-//! (RAIL-025), what an empty one says (RAIL-026), asks while it isn't set
+//! (RAIL-020, RAIL-021), its header with the name, ✦ on a rail with a
+//! brain and the pace (RAIL-022, RAIL-023), its tickets drawn as a diagram
+//! with the arrows between them and the places of those that moved on
+//! (RAIL-040…RAIL-048), the dashed chips of tickets Claude is preparing
+//! for it and of those it couldn't (TICKET-066, TICKET-067), the status
+//! bar (RAIL-025), what an empty one says (RAIL-026), asks while it isn't set
 //! up (RAIL-174…RAIL-178) and explains once it is (its sentence,
 //! RAIL-187…RAIL-189, also its header's tooltip), its ports (RAIL-024),
 //! its ring while it's selected (RAIL-020) and its hot style while a note
@@ -26,7 +26,7 @@ use nodus_board::geometry::Point;
 use nodus_board::rails::checks;
 use nodus_board::rails::diagram::{self, ARROW_HEAD, ARROW_W, CHIP_H, CHIP_W, FOOTER_GAP, FOOTER_H, INSET, arrow_line};
 use nodus_board::rails::order::{self, Tickets};
-use nodus_board::rails::outputs::{self, FooterCounts};
+use nodus_board::rails::outputs::{self, FooterCounts, StatusPart};
 use nodus_board::rails::state;
 use nodus_board::rails::text::{self, Bit, Part};
 use nodus_board::routes;
@@ -57,10 +57,22 @@ const PORT: f32 = 10.0;
 const PORT_EDGE: f32 = 1.5;
 /// TICKET-020: the ticket's card.
 pub const CARD_W: f32 = 320.0;
-/// RAIL-025: the footer line's font size.
+/// RAIL-025: the status bar's height, and how far above and below it the
+/// pointer still shows its tooltip.
+const BAR_H: f32 = 4.0;
+const BAR_HIT: f32 = 6.0;
+/// RAIL-025: the line under the bar: its font size and height, how far
+/// under the bar it is, and how far above the lane's foot it (or the bar,
+/// with no line) ends.
 const FOOTER_SIZE: f32 = 11.0;
+const LINE_H: f32 = 14.0;
+const LINE_GAP: f32 = 6.0;
+const STATUS_FOOT: f32 = 16.0;
 /// RAIL-025, SRV-227: how wide the restart wait's tooltip wraps.
 const HOST_TIP_W: f32 = 300.0;
+/// RAIL-025: how wide the counts' tooltip may get, so all five and the
+/// time left fit on one line.
+const COUNTS_TIP_W: f32 = 440.0;
 /// TICKET-066: a preparing chip's corners, and its entrance.
 const PREP_RADIUS: f32 = 8.0;
 const PREP_IN_MS: u64 = 300;
@@ -143,8 +155,6 @@ impl BoardCanvas {
             .collect();
         let layout = Self::rail_layout_with(board, rail, w, prepping.len());
         let counts = outputs::footer_counts(rail, &tickets);
-        let is_rail = |id: &str| board.rails.iter().any(|r| r.id == id);
-        let moves_on = outputs::leads_to_a_rail(&board.links, &rail.id, is_rail);
         let rail_name = |id: &str| board.rails.iter().find(|r| r.id == id).map(|r| r.name.clone());
         let interactive = !self.rails_locked();
         let hot = self.rails.hot.as_deref() == Some(rail.id.as_str());
@@ -359,7 +369,8 @@ impl BoardCanvas {
             })
         };
 
-        // RAIL-022: the header: the name, then the mode and the pace.
+        // RAIL-022: the header: the name, ✦ on a rail with a brain, and the
+        // pace button.
         let renaming = self.renaming.as_deref() == Some(rail.id.as_str()) && !self.rails_locked();
         let name: AnyElement = if renaming {
             let field = self.rail_name_field(rail, window, cx);
@@ -395,35 +406,59 @@ impl BoardCanvas {
                 .child(rail.name.clone())
                 .into_any_element()
         };
-        let mode: AnyElement = match rail.mode {
-            RailMode::Simple => div().text_color(t.text_tertiary).child("simple").into_any_element(),
-            // RAIL-120: at 50% while its brain starts. RAIL-127: a click
-            // opens its session.
-            RailMode::Brain => {
-                let starting = rail.brain_id.is_none();
-                let id = rid.clone();
-                div()
-                    .id(ElementId::Name(format!("rail-brain-{rid}").into()))
-                    .text_color(brain_words)
-                    .when(starting, |d| d.opacity(0.5))
-                    .child("✦ brain")
-                    .when(interactive && !starting, |d| {
-                        d.cursor(CursorStyle::PointingHand)
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_click(cx.listener(move |this, _, _, cx| this.open_rail_brain(&id, cx)))
-                    })
-                    .into_any_element()
-            }
-        };
-        let pace_text = crate::board::rails::pace_label(rail);
+        // RAIL-022: on a rail with a brain, ✦ after the name. RAIL-120: at
+        // 50% while its brain starts. RAIL-127: a click opens its session.
+        let brain: Option<AnyElement> = matches!(rail.mode, RailMode::Brain).then(|| {
+            let starting = rail.brain_id.is_none();
+            let id = rid.clone();
+            div()
+                .id(ElementId::Name(format!("rail-brain-{rid}").into()))
+                .flex_none()
+                .ml(fu(6.))
+                .text_size(fu(12.))
+                .line_height(fu(16.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(brain_words)
+                .when(starting, |d| d.opacity(0.5))
+                .child("✦")
+                .when(interactive && !starting, |d| {
+                    d.cursor(CursorStyle::PointingHand)
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_rail_brain(&id, cx)))
+                })
+                .into_any_element()
+        });
+        // RAIL-023: the pace button, right-aligned. It records where it was
+        // drawn, for the checks menu its `Checks…` opens under it (28
+        // CHECK-101).
+        let (buttons, key) = (self.rails.checks.buttons.clone(), rid.clone());
         let pace = div()
             .id(ElementId::Name(format!("rail-pace-{rid}").into()))
+            .relative()
+            .flex_none()
+            .ml(fu(8.))
             .flex()
             .items_center()
             .gap(fu(3.))
+            .text_size(fu(12.))
+            .line_height(fu(16.))
+            .font_weight(FontWeight::NORMAL)
+            .whitespace_nowrap()
             .text_color(t.text_secondary)
-            .child(pace_text.clone())
+            .child(crate::board::rails::pace_label(rail))
             .child(icon(Icon::ChevronDown, 10.0 * zoom, 2.0, t.text_secondary))
+            .child(
+                canvas(
+                    move |b, _, _| {
+                        buttons.borrow_mut().insert(key.clone(), b);
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
             .when(interactive, |d| {
                 let id = rid.clone();
                 d.cursor(CursorStyle::PointingHand)
@@ -433,78 +468,22 @@ impl BoardCanvas {
                         this.open_pace_menu(&id, point(at.x, at.y + px(10. * zoom)), cx);
                     }))
             });
-        // 28 CHECK-100, CHECK-113: the checks button after the pace button,
-        // `✓ <n>` where its line doesn't fit the lane; on a read-only board
-        // plain words, the checks its tooltip.
-        let checks_button: Option<AnyElement> = match rail.checks.as_ref() {
-            Some(checks) if !self.checks_off && rail_checks::shows_checks(rail) => {
-                let measure = ticket::measurer(window, 12.0, FontWeight::NORMAL, false);
-                let chevron = if interactive { 3.0 + 10.0 } else { 0.0 };
-                let mode_w = measure(match rail.mode {
-                    RailMode::Simple => "simple",
-                    RailMode::Brain => "✦ brain",
-                });
-                let dots = 2.0 * measure("\u{a0}·\u{a0}");
-                let pace_w = measure(&pace_text) + 13.0;
-                let full = rail_checks::button_label(checks);
-                let fits = mode_w + dots + pace_w + measure(&full) + chevron <= w - 2.0 * INSET - 1.0;
-                let words = if fits { full } else { rail_checks::short_label(checks) };
-                let hovered = window.use_keyed_state(
-                    ElementId::Name(format!("rail-checks-hover-{rid}").into()),
-                    cx,
-                    |_, _| false,
-                );
-                let lit = interactive && *hovered.read(cx);
-                let color = if lit { t.text_primary } else { t.text_secondary };
-                let (buttons, key) = (self.rails.checks.buttons.clone(), rid.clone());
-                let el = div()
-                    .id(ElementId::Name(format!("rail-checks-{rid}").into()))
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .gap(fu(3.))
-                    .text_color(color)
-                    .child(words)
-                    .child(
-                        canvas(
-                            move |b, _, _| {
-                                buttons.borrow_mut().insert(key.clone(), b);
-                            },
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full(),
-                    );
-                Some(if interactive {
-                    let id = rid.clone();
-                    el.child(icon(Icon::ChevronDown, 10.0 * zoom, 2.0, color))
-                        .cursor(CursorStyle::PointingHand)
-                        .on_hover(move |on, window, cx| {
-                            hovered.update(cx, |h, _| *h = *on);
-                            window.refresh();
-                        })
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(move |this, _, _, cx| this.open_checks_from_button(&id, cx)))
-                        .into_any_element()
-                } else {
-                    el.tooltip(native_tooltip_within(
-                        rail_checks::tooltip_lines(checks).into(),
-                        sentence::TOOLTIP_W,
-                    ))
-                    .into_any_element()
-                })
-            }
-            _ => {
-                self.rails.checks.buttons.borrow_mut().remove(&rail.id);
-                None
-            }
-        };
-        // RAIL-187: the sentence is the tooltip of the name and of its line
-        // outside the mode chip, the pace button and the checks button.
-        let name_row = div()
+        // RAIL-022: one line, the name cut with `…` short of the pace
+        // button. RAIL-187: the sentence is the tooltip of the name and of
+        // the line between it and the pace button.
+        let name_box = div()
             .id(ElementId::Name(format!("rail-name-{rid}").into()))
+            .flex_shrink(1.)
+            .min_w_0()
+            .flex()
+            .items_center()
+            .child(name);
+        let name_box = if renaming { name_box.flex_1() } else { tipped(name_box) };
+        let header = div()
+            .absolute()
+            .left(fu(INSET as f32))
+            .right(fu(INSET as f32))
+            .top(fu(14.))
             .h(fu(20.))
             .flex()
             .items_center()
@@ -512,48 +491,17 @@ impl BoardCanvas {
             .line_height(fu(20.))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(t.text_primary)
-            .child(name);
-        let name_row = if renaming { name_row } else { tipped(name_row) };
-        let header = div()
-            .absolute()
-            .left(fu(INSET as f32))
-            .right(fu(INSET as f32))
-            .top(fu(12.))
-            .flex()
-            .flex_col()
-            .child(name_row)
-            .child(
-                div()
-                    .h(fu(16.))
-                    .flex()
-                    .items_center()
-                    .text_size(fu(12.))
-                    .line_height(fu(16.))
-                    .whitespace_nowrap()
-                    .child(mode)
-                    .child(tipped(
-                        div()
-                            .id(ElementId::Name(format!("rail-dot-{rid}").into()))
-                            .text_color(t.text_tertiary)
-                            .child("\u{a0}·\u{a0}"),
-                    ))
-                    .child(pace)
-                    .when_some(checks_button, |d, button| {
-                        d.child(tipped(
-                            div()
-                                .id(ElementId::Name(format!("rail-dot2-{rid}").into()))
-                                .text_color(t.text_tertiary)
-                                .child("\u{a0}·\u{a0}"),
-                        ))
-                        .child(button)
-                    })
-                    .child(tipped(
-                        div()
-                            .id(ElementId::Name(format!("rail-line-{rid}").into()))
-                            .flex_1()
-                            .h_full(),
-                    )),
-            );
+            .child(name_box)
+            .children(brain)
+            .when(!renaming, |d| {
+                d.child(tipped(
+                    div()
+                        .id(ElementId::Name(format!("rail-line-{rid}").into()))
+                        .flex_1()
+                        .h_full(),
+                ))
+            })
+            .child(pace);
 
         // TICKET-066, TICKET-067: their chips, where they'll land.
         let prep_chips: Vec<AnyElement> = prepping
@@ -619,8 +567,9 @@ impl BoardCanvas {
                 .child(*words);
             if interactive && !self.checks_locked() {
                 let id = rid.clone();
-                // The footer line's box, in the rail's units.
-                let part = (INSET, h - 12.0 - 14.0, 14.0);
+                // The line's box under the status bar, in the rail's units.
+                let foot = f64::from(STATUS_FOOT + LINE_H);
+                let part = (INSET, h - foot, f64::from(LINE_H));
                 el.cursor(CursorStyle::PointingHand)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, _, cx| this.open_checks_from_footer(&id, part, cx)))
@@ -632,7 +581,6 @@ impl BoardCanvas {
         let footer = footer(
             rail,
             counts,
-            moves_on,
             w - 2.0 * INSET,
             &measure,
             crate::parity::now_ms(cx),
@@ -1606,16 +1554,18 @@ impl BoardCanvas {
     }
 }
 
-/// RAIL-025: the progress bar and the line under it, said the longest way
-/// that fits the lane (`room` wide), so `need you` is the last to go. 28
-/// CHECK-107: `claude`, Claude's look while Claude works on the rail's
-/// checks, takes the line's place, the counts its tooltip; so does `ask`
-/// while Claude's commands wait for the user (CHECK-143).
+/// RAIL-025: the status bar at the lane's foot, `room` wide: a segment for
+/// each state with tickets, sized by its count, round only at the bar's
+/// ends (a parent's clip is square), the counts its tooltip. An empty rail
+/// has none. Under it, a line only for an exception, the longest way it
+/// fits: `claude`, Claude's look while Claude works on the rail's checks
+/// (28 CHECK-107); `ask`, while Claude's commands wait for the user
+/// (CHECK-143); `Paused` (RAIL-091); or, on a server's board, the wait for
+/// nodus-host to restart (SRV-227).
 #[allow(clippy::too_many_arguments)]
 fn footer(
     rail: &BoardRail,
     counts: FooterCounts,
-    moves_on: bool,
     room: f64,
     measure: &dyn Fn(&str) -> f64,
     now_ms: f64,
@@ -1624,26 +1574,17 @@ fn footer(
     t: &Tokens,
 ) -> AnyElement {
     let id = &rail.id;
-    let share = counts.share() as f32;
-    let bar = div()
-        .absolute()
-        .left(fu(INSET as f32))
-        .right(fu(INSET as f32))
-        .bottom(fu(32.))
-        .h(fu(4.))
-        .rounded_full()
-        .bg(t.separator)
-        .child(div().h_full().w(gpui::relative(share)).rounded_full().bg(t.accent));
+    let tip = outputs::status_tip(&counts);
     let line = div()
         .id(ElementId::Name(format!("rail-footer-{id}").into()))
         .absolute()
         .left(fu(INSET as f32))
         .right(fu(INSET as f32))
-        .bottom(fu(12.))
-        .h(fu(14.))
+        .bottom(fu(STATUS_FOOT))
+        .h(fu(LINE_H))
         .flex()
         .text_size(fu(FOOTER_SIZE))
-        .line_height(fu(14.))
+        .line_height(fu(LINE_H))
         .font_features(fonts::tabular())
         .text_color(t.text_tertiary)
         .whitespace_nowrap()
@@ -1658,47 +1599,92 @@ fn footer(
             .text_ellipsis()
             .child(text)
     };
+    let counted = |el: gpui::Stateful<gpui::Div>| {
+        el.when(!tip.is_empty(), |d| {
+            d.tooltip(native_tooltip_within(tip.clone().into(), COUNTS_TIP_W))
+        })
+    };
     let line = match &rail.paused {
-        _ if claude.is_some() => line
-            .children(claude)
-            .tooltip(native_tooltip(outputs::footer_text(&counts, moves_on).into())),
-        _ if ask.is_some() => line
-            .children(ask)
-            .tooltip(native_tooltip(outputs::footer_text(&counts, moves_on).into())),
-        // RAIL-091: the counts are its tooltip.
+        _ if claude.is_some() => Some(counted(line.children(claude))),
+        _ if ask.is_some() => Some(counted(line.children(ask))),
         Some(pause) => {
-            let counts_text = outputs::footer_text(&counts, moves_on);
             let said = outputs::paused_lines(pause, now_ms);
             let pick = said.iter().position(|s| fits(s)).unwrap_or(said.len() - 1);
             let text = said.into_iter().nth(pick).unwrap_or_default();
-            line.child(cut(text)).tooltip(native_tooltip(counts_text.into()))
+            Some(counted(line.child(cut(text))))
         }
         // SRV-227: its ready tickets wait only for a host of another
         // protocol to go; the tooltip says what to do, then the counts.
         None if !rail.waits_for_host().is_empty() => {
             let said = outputs::WAITING_FOR_HOST_LINES;
             let text = said.iter().find(|s| fits(s)).unwrap_or(&said[said.len() - 1]);
-            let tip = outputs::waiting_for_host_tip(&outputs::footer_text(&counts, moves_on));
-            line.text_color(t.status_waiting)
-                .child(cut((*text).to_owned()))
-                .tooltip(native_tooltip_within(tip.into(), HOST_TIP_W))
+            let tip = outputs::waiting_for_host_tip(&tip);
+            Some(
+                line.text_color(t.status_waiting)
+                    .child(cut((*text).to_owned()))
+                    .tooltip(native_tooltip_within(tip.into(), HOST_TIP_W)),
+            )
         }
-        None => {
-            let said = outputs::footer_lines(&counts, moves_on);
-            let pick = said
-                .iter()
-                .position(|(base, need)| fits(&format!("{base}{need}")))
-                .unwrap_or(said.len() - 1);
-            let (base, need) = said.into_iter().nth(pick).unwrap_or_default();
-            // Cut where even the shortest doesn't fit, keeping the part in
-            // the waiting colour.
-            line.when(!base.is_empty(), |d| d.child(cut(base)))
-                .when(!need.is_empty(), |d| {
-                    d.child(div().flex_none().text_color(t.status_waiting).child(need))
-                })
-        }
+        None => None,
     };
-    div().absolute().inset_0().child(bar).child(line).into_any_element()
+    // 16 above the lane's foot, or 6 above the line when there's one.
+    let bar_bottom = if line.is_some() {
+        STATUS_FOOT + LINE_H + LINE_GAP
+    } else {
+        STATUS_FOOT
+    };
+    let parts = outputs::status_parts(&counts);
+    let widths = outputs::status_widths(&parts, room);
+    let last = parts.len().saturating_sub(1);
+    let segments: Vec<AnyElement> = parts
+        .iter()
+        .zip(widths)
+        .enumerate()
+        .map(|(i, ((part, _), w))| {
+            let color = match part {
+                StatusPart::Finished => t.status_done,
+                StatusPart::Checking => Rgba {
+                    a: t.status_working.a * 0.5,
+                    ..t.status_working
+                },
+                StatusPart::Working => t.status_working,
+                StatusPart::NeedsYou => t.status_waiting,
+                StatusPart::UpNext => t.border_strong,
+            };
+            div()
+                .flex_none()
+                .h_full()
+                .w(fu(w as f32))
+                .bg(color)
+                .when(i == 0, |d| d.rounded_l(fu(BAR_H / 2.)))
+                .when(i == last, |d| d.rounded_r(fu(BAR_H / 2.)))
+                .into_any_element()
+        })
+        .collect();
+    let bar = (!segments.is_empty()).then(|| {
+        div()
+            .id(ElementId::Name(format!("rail-status-{id}").into()))
+            .absolute()
+            .left(fu(INSET as f32))
+            .right(fu(INSET as f32))
+            .bottom(fu(bar_bottom - BAR_HIT))
+            .h(fu(BAR_H + 2.0 * BAR_HIT))
+            .py(fu(BAR_HIT))
+            .tooltip(native_tooltip_within(tip.clone().into(), COUNTS_TIP_W))
+            .child(
+                div()
+                    .size_full()
+                    .flex()
+                    .gap(fu(outputs::STATUS_GAP as f32))
+                    .children(segments),
+            )
+    });
+    div()
+        .absolute()
+        .inset_0()
+        .children(bar)
+        .children(line)
+        .into_any_element()
 }
 
 /// 28 CHECK-110: how many of a pull request's jobs the card lists, and how
