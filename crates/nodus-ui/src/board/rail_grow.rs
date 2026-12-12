@@ -33,6 +33,7 @@ use crate::components::tooltip::native_tooltip;
 use crate::components::tween::enter;
 use crate::theme::tokens::*;
 use crate::theme::{self, ai, fonts, motion};
+use crate::usage::Via;
 
 /// RAIL-190: what the menu says while the guesses come, and its rows.
 pub const THINKING: &str = "Thinking of next rails…";
@@ -411,7 +412,7 @@ impl BoardCanvas {
                 let key = step_key(&rail.id);
                 self.history.commit_turn(&key, change);
                 self.rails.grow.steps.insert(rail.id.clone(), key);
-                self.set_rail_up(&rail.id, &sentence, window, cx);
+                self.set_rail_up(&rail.id, &sentence, Via::Arrow, window, cx);
             }
             None => {
                 self.history.commit(None, change);

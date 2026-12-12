@@ -645,10 +645,19 @@ impl BoardCanvas {
                     style: Default::default(),
                     extra: serde_json::Map::new(),
                 };
+                let rails = [&link.from.node, &link.to.node]
+                    .iter()
+                    .all(|end| end.as_deref().is_some_and(|id| self.rail(id).is_some()));
                 let mut change = nodus_board::drawing::Change::default();
                 change.link(None, Some(link));
                 self.commit_change(change, cx);
                 self.used(Feature::LinkAdd, via, None, cx);
+                // 29 USAGE-126: from a rail to a rail, as the `move` a new
+                // one gets (RAIL-102).
+                if rails {
+                    let kind = crate::board::rails::transfer_kind(nodus_domain::Transfer::Move);
+                    self.used(Feature::RailArrow, via, Some(kind), cx);
+                }
             }
             InkGesture::Reattach { id, head, end, target } => {
                 let Some(before) = self.link(&id).cloned() else {

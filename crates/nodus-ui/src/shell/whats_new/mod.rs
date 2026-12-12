@@ -21,6 +21,7 @@ use crate::components::tween::enter;
 use crate::platform::Platform;
 use crate::shell::root::Shell;
 use crate::theme::{self, motion, tokens::*};
+use crate::usage::{Feature, Via};
 
 /// The card's width, and how far it sits from the window's edges.
 const WIDTH: f32 = 300.;
@@ -63,7 +64,9 @@ impl Shell {
         self.show_whats_new(slides.collect(), cx);
     }
 
-    /// Opens the card on `slides`; nothing with none.
+    /// Opens the card on `slides`; nothing with none. Only launch opens it
+    /// (and the driver, standing in for a packaged build's launch), so it
+    /// counts as the app's own (29 USAGE-152).
     pub fn show_whats_new(&mut self, slides: Vec<&'static Slide>, cx: &mut Context<'_, Self>) {
         let slides: Vec<Shown> = slides
             .into_iter()
@@ -78,6 +81,9 @@ impl Shell {
             slides: Rc::new(slides),
             index: 0,
         });
+        if self.whats_new.deck.is_some() {
+            crate::usage::used(&self.state.read(cx).nodus, None, Feature::WhatsNew, Via::Auto, None);
+        }
         cx.notify();
     }
 

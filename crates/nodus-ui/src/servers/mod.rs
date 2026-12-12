@@ -35,6 +35,7 @@ use crate::components::text_field::{focus_all, input, new_input};
 use crate::state::{AppState, ServerDialog};
 use crate::theme::tokens::*;
 use crate::theme::{self};
+use crate::usage::{Feature, Kind, Via};
 
 actions!(servers, [NextField, PreviousField]);
 
@@ -347,6 +348,9 @@ impl ServersDialog {
                 this.adding = None;
                 match added {
                     Ok(project) => {
+                        // 29 USAGE-155: a project from GitHub, in the server dialog.
+                        let nodus = &this.state.read(cx).nodus;
+                        crate::usage::used(nodus, None, Feature::ProjectAdd, Via::Panel, Some(Kind::Github));
                         this.close(cx);
                         this.state.update(cx, |s, cx| {
                             let refresh = s.refresh_projects(cx);
@@ -388,6 +392,14 @@ impl ServersDialog {
                 this.connecting = false;
                 match added {
                     Ok(server) => {
+                        // 29 USAGE-156: once it's added.
+                        crate::usage::used(
+                            &this.state.read(cx).nodus,
+                            None,
+                            Feature::ServerConnect,
+                            Via::Panel,
+                            None,
+                        );
                         // The fields go; the keyboard stays in the dialog.
                         window.focus(&this.panel, cx);
                         this.listings.remove(&server.id);
@@ -455,8 +467,14 @@ impl ServersDialog {
             };
             let refreshed = this.update(cx, |this, cx| {
                 this.busy.remove(&project_id);
-                if let Err(err) = done {
-                    this.link_error = Some(err.message);
+                match done {
+                    // 29 USAGE-155: a project linked to a server, in its dialog.
+                    Ok(()) if !linked => {
+                        let nodus = &this.state.read(cx).nodus;
+                        crate::usage::used(nodus, None, Feature::ProjectAdd, Via::Panel, Some(Kind::Server));
+                    }
+                    Ok(()) => {}
+                    Err(err) => this.link_error = Some(err.message),
                 }
                 cx.notify();
                 this.state.update(cx, AppState::refresh_projects)

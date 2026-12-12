@@ -16,6 +16,7 @@ use nodus_core::{CommandResult, RailGuess, RailSetUp};
 use nodus_domain::{BoardRail, BoardSnapshot, js};
 
 use super::canvas::BoardCanvas;
+use crate::usage::{Feature, Via};
 
 /// RAIL-174: what a rail is, the lane's first line.
 pub const EXPLANATION: &str = "A work queue: each ticket gets its own Claude session and ends in a pull request.";
@@ -184,7 +185,7 @@ impl BoardCanvas {
                     // Return sends the trimmed line; empty, it does nothing.
                     InputEvent::PressEnter { .. } => {
                         let line = field.read(cx).value().to_string();
-                        c.set_rail_up(&id, &line, window, cx);
+                        c.set_rail_up(&id, &line, Via::Field, window, cx);
                     }
                     // RAIL-178: the failure stays until the words change.
                     InputEvent::Change => {
@@ -262,18 +263,27 @@ impl BoardCanvas {
     /// RAIL-176: a guess clicked: its sentence goes in the field and is
     /// sent, as Return would send it.
     pub(crate) fn pick_guess(&mut self, rail: &str, sentence: &str, window: &mut Window, cx: &mut Context<'_, Self>) {
-        self.set_rail_up(rail, sentence, window, cx);
+        self.set_rail_up(rail, sentence, Via::Lane, window, cx);
     }
 
     /// RAIL-175…RAIL-177: Claude sets the rail up from one line
     /// (`rails:draft-rail`). The field holds the line and can't be written
     /// in, and the keyboard goes back to the board, while it runs; a rail
-    /// has one draft at a time.
-    pub(crate) fn set_rail_up(&mut self, rail: &str, line: &str, window: &mut Window, cx: &mut Context<'_, Self>) {
+    /// has one draft at a time. Counted as it starts, `via` its caller (29
+    /// USAGE-121).
+    pub(crate) fn set_rail_up(
+        &mut self,
+        rail: &str,
+        line: &str,
+        via: Via,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
         let sentence = js::trim(line).to_owned();
         if sentence.is_empty() || self.rails_locked() || self.rails.lanes.drafts.contains_key(rail) {
             return;
         }
+        self.used(Feature::RailDraft, via, None, cx);
         if let Some(field) = self.rails.lanes.fields.get_mut(rail) {
             field.error = None;
             let input = field.input.clone();

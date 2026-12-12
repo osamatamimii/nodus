@@ -16,6 +16,7 @@ use nodus_core::domain::{
     CreateSessionOptions, CreateViewOptions, Event, Project, QueuedPrompt, Review, SessionKind, SessionStatus,
     SettingsPatch, ViewEvent,
 };
+use nodus_core::usage::{Board, By, Feature, Recorded, Use, Via};
 use nodus_core::{AppShell, BoxFuture, EnvSource, HostLauncher, Nodus, NodusConfig, ReplaceChoice, RunnerSource};
 use nodus_host_proto::HostPaths;
 use serde_json::{Value, json};
@@ -139,6 +140,8 @@ struct World {
     host: Arc<InProcessHost>,
     shell: Arc<Shell>,
     env: BTreeMap<String, String>,
+    /// What each core started here was asked to record (29 USAGE-050).
+    tap: Recorded,
 }
 
 impl World {
@@ -171,6 +174,7 @@ impl World {
             host: Arc::default(),
             shell: Arc::default(),
             env,
+            tap: Recorded::default(),
         }
     }
 
@@ -204,6 +208,7 @@ impl World {
             host_launcher: Some(Arc::clone(&self.host) as _),
             runner,
             continue_waits,
+            usage_tap: Some(self.tap.clone()),
             ..NodusConfig::new(&self.user_data, tokio::runtime::Handle::current())
         })
         .unwrap();
@@ -6067,5 +6072,64 @@ async fn a_comment_that_mentions_claude_gets_its_reply_in_the_thread() {
     let err = docs.resolve(&project.id, &doc.id, &comment.id).await.unwrap_err();
     assert_eq!(err.message(), "That comment is gone");
 
+    world.stop(nodus).await;
+}
+
+/// 29 USAGE-134, USAGE-136: an automation's run and a goal's check-in that
+/// the app's own schedules started count as yours, `via: schedule`, on a
+/// laptop board, once each has gone; nothing counts before they're due.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn usage_134_136_schedules_that_ran_in_the_app_count_as_yours() {
+    let world = World::new().await;
+    let nodus = world.start().await;
+    let repo = world.repo("shop").await;
+    let project = nodus
+        .projects()
+        .add(Some(repo.to_string_lossy().into_owned()))
+        .await
+        .unwrap()
+        .unwrap();
+    let action = json!({
+        "id": "a1", "name": "PR sweep", "icon": "git-pull-request", "description": "", "prompt": "Sum up the PRs.",
+        "schedule": { "words": "every 2 hours", "every": 120 }
+    });
+    nodus.actions().save(&project.id, &action).await.unwrap();
+    let goal = nodus
+        .goals()
+        .create(&project.id, &json!({ "mission": "Get the tests green", "every": 60 }))
+        .await
+        .unwrap();
+    // Its session stopped, so its work doesn't hold the check-in back.
+    nodus.sessions().stop(std::slice::from_ref(&goal.session_id)).await;
+    let scheduled =
+        |tap: &Recorded| -> Vec<Use> { tap.take().into_iter().filter(|u| u.via == Via::Schedule).collect() };
+    nodus.run_due_schedules().await;
+    nodus.run_due_goals().await;
+    assert_eq!(scheduled(&world.tap), [], "neither is due yet");
+
+    // Both made due, as a day away would make them, and the app opened again.
+    nodus.shutdown();
+    drop(nodus);
+    let file = world.user_data.join("state.json");
+    let mut state: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let board = &mut state["boards"][&project.id];
+    let handled = board["tiles"]["a1"]["handled"].as_f64().unwrap();
+    board["tiles"]["a1"]["handled"] = json!(handled - 86_400_000.0);
+    board["goals"][&goal.id]["nextAt"] = json!(handled - 60_000.0);
+    std::fs::write(&file, state.to_string()).unwrap();
+    let nodus = world.start().await;
+    nodus.run_due_schedules().await;
+    nodus.run_due_goals().await;
+    let yours = |feature| Use {
+        feature,
+        via: Via::Schedule,
+        kind: None,
+        by: By::You,
+        board: Board::Laptop,
+    };
+    assert_eq!(
+        scheduled(&world.tap),
+        [yours(Feature::AutomationRun), yours(Feature::GoalCheckIn)]
+    );
     world.stop(nodus).await;
 }

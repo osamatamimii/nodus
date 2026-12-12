@@ -443,7 +443,9 @@ pub fn new_project_button(
         label: "New Project".into(),
         icon: Some((Icon::Plus, 15., 2.2)),
         title: Some(format!("New Project ({})", keys("⇧⌘N")).into()),
-        on_click: std::rc::Rc::new(move |_, cx| add.update(cx, |s, cx| s.add_project(None, false, cx))),
+        on_click: std::rc::Rc::new(move |_, cx| {
+            add.update(cx, |s, cx| s.add_project(None, false, crate::usage::Via::Button, cx));
+        }),
         items,
         menu_label: "More ways to add".into(),
     }

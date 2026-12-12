@@ -113,12 +113,15 @@ struct World {
     nodus: Nodus,
     shown: Arc<Shown>,
     shell: Arc<Shell>,
+    /// What the core was asked to record (29 USAGE-050).
+    tap: crate::usage::Recorded,
 }
 
 fn world() -> World {
     let dir = tempfile::tempdir().unwrap();
     let shown = Arc::new(Shown::default());
     let shell = Arc::new(Shell::default());
+    let tap = crate::usage::Recorded::default();
     let nodus = Nodus::start(NodusConfig {
         env: EnvSource::Given(nodus_platform::Env::from_process()),
         home: dir.path().join("home"),
@@ -126,6 +129,7 @@ fn world() -> World {
         notifications: Notifications::Custom(Arc::clone(&shown) as _),
         updates: Some(Arc::new(LatestIsThis)),
         secrets: Some(Arc::new(crate::SafeStorage::with_mac_password(b"synthetic"))),
+        usage_tap: Some(tap.clone()),
         ..NodusConfig::new(dir.path().join("userData"), tokio::runtime::Handle::current())
     })
     .unwrap();
@@ -134,6 +138,7 @@ fn world() -> World {
         nodus,
         shown,
         shell,
+        tap,
     }
 }
 
@@ -638,11 +643,13 @@ async fn sched_020_a_scheduled_action_gets_a_tile_and_runs_once_when_due() {
     let due = last.due.expect("for a time");
     assert_eq!(ran.handled, due);
     assert!(due <= world.nodus.inner.board.now() && due > first.handled - 86_400_000.0);
-    // No session host here, so it says why it couldn't start.
+    // No session host here, so it says why it couldn't start, and a run
+    // that didn't start isn't counted (29 USAGE-136).
     assert!(
         last.message.as_deref().is_some_and(|m| m.starts_with("Couldn’t start")),
         "{last:?}"
     );
+    assert_eq!(world.tap.take(), []);
     world.nodus.run_due_schedules().await;
     assert_eq!(tile(&world.nodus).unwrap(), ran, "not twice");
     // SCHED-020: a schedule changed starts from now; taken off, the tile goes.

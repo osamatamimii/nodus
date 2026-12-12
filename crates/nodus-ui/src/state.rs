@@ -15,6 +15,7 @@ use nodus_domain::{
 };
 
 use crate::settings::Section as SettingsSection;
+use crate::usage::{Feature, Kind, Via};
 
 /// Where the window is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -393,8 +394,8 @@ impl AppState {
             MenuCommand::UpdateSettings => self.open_settings_at(SettingsSection::Updates, cx),
             MenuCommand::ReportProblem => self.open_report(cx),
             MenuCommand::Close => self.close_top_layer(cx),
-            MenuCommand::NewProject => self.add_project(None, false, cx),
-            MenuCommand::ToggleFocus => self.toggle_focus_mode(crate::usage::Via::Menu, cx),
+            MenuCommand::NewProject => self.add_project(None, false, Via::Menu, cx),
+            MenuCommand::ToggleFocus => self.toggle_focus_mode(Via::Menu, cx),
             // The board's own (09, 11).
             MenuCommand::NewSession | MenuCommand::NewTerminal | MenuCommand::Search => {
                 cx.emit(StateEvent::BoardMenu(command));
@@ -513,6 +514,13 @@ impl AppState {
 
     /// UI-079: merges at once, then takes the core's copy.
     pub fn update_settings(&mut self, patch: SettingsPatch, cx: &mut Context<'_, Self>) {
+        self.change_settings(patch, None, cx);
+    }
+
+    /// [`Self::update_settings`] from Settings: a `settings_change` of the
+    /// section's `kind`, once the core has the change, so turning counting
+    /// on counts and turning it off sends nothing (29 USAGE-154).
+    pub fn change_settings(&mut self, patch: SettingsPatch, kind: Option<Kind>, cx: &mut Context<'_, Self>) {
         if let Some(settings) = &mut self.settings {
             merge_settings(settings, &patch);
         }
@@ -520,6 +528,9 @@ impl AppState {
         let nodus = self.nodus.clone();
         cx.spawn(async move |this, cx| {
             let settings = nodus.settings().update(patch).await;
+            if let Some(kind) = kind {
+                crate::usage::used(&nodus, None, Feature::SettingsChange, Via::Panel, Some(kind));
+            }
             let _ = this.update(cx, |state, cx| {
                 state.settings = Some(settings);
                 cx.emit(StateEvent::SettingsChanged);
@@ -599,7 +610,8 @@ impl AppState {
 
     /// `addProject` (UI-289…UI-292): adds a folder (or one picked in the
     /// native picker), then selects it on the grid, or with `open`, opens it.
-    pub fn add_project(&mut self, path: Option<String>, open: bool, cx: &mut Context<'_, Self>) {
+    /// Counted once it's added, `via` its caller (29 USAGE-155).
+    pub fn add_project(&mut self, path: Option<String>, open: bool, via: Via, cx: &mut Context<'_, Self>) {
         let nodus = self.nodus.clone();
         cx.spawn(async move |this, cx| {
             let added = nodus.projects().add(path.clone()).await;
@@ -613,6 +625,7 @@ impl AppState {
                     Ok(None) => return,
                     Ok(Some(project)) => project,
                 };
+                crate::usage::used(&state.nodus, None, Feature::ProjectAdd, via, Some(Kind::Laptop));
                 if open {
                     let id = project.id.clone();
                     let refresh = state.refresh_projects(cx);
@@ -871,9 +884,9 @@ impl AppState {
 
     /// UI-047, UI-294: flips focus mode; counted `via` where it was asked
     /// (29 USAGE-071).
-    pub fn toggle_focus_mode(&mut self, via: crate::usage::Via, cx: &mut Context<'_, Self>) {
+    pub fn toggle_focus_mode(&mut self, via: Via, cx: &mut Context<'_, Self>) {
         if let Some(settings) = &self.settings {
-            self.used(crate::usage::Feature::FocusMode, via, None);
+            self.used(Feature::FocusMode, via, None);
             let focus_mode = !settings.focus_mode;
             self.update_settings(
                 SettingsPatch {

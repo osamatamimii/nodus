@@ -1526,7 +1526,8 @@ impl Render for ProjectsView {
                 });
                 for path in paths.paths() {
                     let path = path.to_string_lossy().into_owned();
-                    state.update(cx, |s, cx| s.add_project(Some(path), false, cx));
+                    let via = crate::usage::Via::Drop;
+                    state.update(cx, |s, cx| s.add_project(Some(path), false, via, cx));
                 }
             })
             .children(content)
@@ -1636,7 +1637,9 @@ fn empty_state(state: &Entity<AppState>, window: &mut Window, t: Tokens) -> AnyE
             button("choose-folder")
                 .primary()
                 .label("Choose Folder…")
-                .on_click(move |_, _, cx| state.update(cx, |s, cx| s.add_project(None, false, cx))),
+                .on_click(move |_, _, cx| {
+                    state.update(cx, |s, cx| s.add_project(None, false, crate::usage::Via::Button, cx));
+                }),
         )
         .child(
             div()

@@ -371,6 +371,11 @@ fn lip(
             if was != now {
                 raised(&pin_env, &pin_id, now, false, cx);
             }
+            // 29 USAGE-150: pinned open, not just open under the pointer.
+            if pin.read(cx).open.pinned {
+                let env = pin_env.clone();
+                cx.defer(move |cx| env.actions.drawer_pinned(cx));
+            }
             window.refresh();
         })
         .child(

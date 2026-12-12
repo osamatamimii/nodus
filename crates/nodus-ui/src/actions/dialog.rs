@@ -317,11 +317,19 @@ impl ActionDialogView {
                 }
                 let shown = raw.get("id").and_then(serde_json::Value::as_str).map(str::to_owned);
                 let reveal = self.model.automation;
+                // 29 USAGE-135: a new automation, once it's saved.
+                let new_automation =
+                    (reveal && self.model.action.is_none()).then(|| crate::board::tiles::automation_via(self.tile_at));
                 cx.spawn_in(window, async move |this, cx| {
                     let saved = nodus.actions().save(&project, &raw).await;
                     let _ = this.update_in(cx, |v, window, cx| match saved {
                         // ACT-017: the store takes the lists; the dialog goes.
                         Ok(lists) => {
+                            if let Some(via) = new_automation {
+                                let nodus = &v.state.read(cx).nodus;
+                                let feature = crate::usage::Feature::AutomationNew;
+                                crate::usage::used(nodus, Some(&v.project_id), feature, via, None);
+                            }
                             v.state.update(cx, |s, cx| {
                                 super::set_actions(s, lists, cx);
                                 // SCHED-048: the board shows the automation's tile.

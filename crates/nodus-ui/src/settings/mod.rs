@@ -37,6 +37,7 @@ use crate::platform::Platform;
 use crate::state::AppState;
 use crate::theme::tokens::*;
 use crate::theme::{self, fonts};
+use crate::usage::Kind;
 
 /// Saves a settings change.
 type UpdateSettings = Rc<dyn Fn(SettingsPatch, &mut App)>;
@@ -110,6 +111,20 @@ impl Section {
             Self::Servers => "Servers",
             Self::Privacy => "Privacy",
             Self::Phones => "Phones",
+        }
+    }
+
+    /// 29 USAGE-154: what a setting changed here counts as; Phones
+    /// changes no settings.
+    pub fn usage_kind(self) -> Option<Kind> {
+        match self {
+            Self::Appearance => Some(Kind::Appearance),
+            Self::CaptureVoice => Some(Kind::CaptureVoice),
+            Self::Notifications => Some(Kind::Notifications),
+            Self::Updates => Some(Kind::Updates),
+            Self::Servers => Some(Kind::Servers),
+            Self::Privacy => Some(Kind::Privacy),
+            Self::Phones => None,
         }
     }
 
@@ -514,7 +529,10 @@ impl Render for SettingsDialog {
         let key_blank = key_value.trim().is_empty();
         let stops = self.tab_stops(section, loaded, self.key_source, update_status.as_ref(), key_blank, cx);
         let state = self.state.clone();
-        let update = move |patch: SettingsPatch, cx: &mut App| state.update(cx, |s, cx| s.update_settings(patch, cx));
+        // 29 USAGE-154: counted as the section it was changed in.
+        let kind = section.usage_kind();
+        let update =
+            move |patch: SettingsPatch, cx: &mut App| state.update(cx, |s, cx| s.change_settings(patch, kind, cx));
         let update: UpdateSettings = Rc::new(update);
         let s = settings.unwrap_or_default();
         let ctx = Ctx { t, loaded, update };

@@ -406,6 +406,8 @@ async fn upd_055_057_restart_to_update_quits_and_the_swap_reopens_the_app() {
     let (updater, _) = prepare(&world).await;
     assert_eq!(updater.restart_to_update().await, RestartOutcome::Quitting);
     assert_eq!(*world.app.log.lock().unwrap(), ["quit"]);
+    // 29 USAGE-159: Restart to Update counts its press, not this quit.
+    assert!(!updater.installs_on_quit());
     updater.on_will_quit();
     let staged = updater.staged().unwrap().app;
     assert_eq!(
@@ -422,7 +424,10 @@ async fn upd_056_058_any_quit_installs_but_only_restart_reopens() {
     let (world, _) = mac_world(Tools::default());
     *world.app.user_data_override.lock().unwrap() = Some("/Users/example/test-data".into());
     let (updater, _) = prepare(&world).await;
+    // 29 USAGE-159: the app's own install, counted as it quits; once.
+    assert!(updater.installs_on_quit());
     updater.on_will_quit();
+    assert!(!updater.installs_on_quit());
     let staged = updater.staged().unwrap().app;
     assert_eq!(world.system.spawns(), [swap_args(&world, &staged, "", "")]);
 }
@@ -431,6 +436,7 @@ async fn upd_056_058_any_quit_installs_but_only_restart_reopens() {
 async fn nothing_staged_nothing_swaps() {
     let (world, _) = mac_world(Tools::default());
     let updater = world.launch();
+    assert!(!updater.installs_on_quit());
     updater.on_will_quit();
     assert_eq!(updater.restart_to_update().await, RestartOutcome::Nothing);
     assert!(world.system.spawns().is_empty());

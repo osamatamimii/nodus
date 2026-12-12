@@ -457,6 +457,9 @@ pub trait CardActions {
     fn raise(&self, session_id: &str, raised: bool, cx: &mut App);
     /// Asks a server a card's session started to stop (DRAWER-024).
     fn stop_server(&self, _session_id: &str, _port: u16, _cx: &mut App) {}
+    /// A card's drawer pinned open with a click (DRAWER-037), for 29
+    /// USAGE-150.
+    fn drawer_pinned(&self, _cx: &mut App) {}
     // The archive stack (ArchiveStackContext).
     fn set_stack_query(&self, query: &str, cx: &mut App);
     fn open_stack(&self, cx: &mut App);

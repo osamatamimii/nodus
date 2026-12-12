@@ -584,6 +584,9 @@ impl ServersDialog {
         if self.poll != poll {
             return;
         }
+        // 29 USAGE-156: once it's signed in to.
+        let (feature, via) = (crate::usage::Feature::ServerConnect, crate::usage::Via::Panel);
+        crate::usage::used(&self.state.read(cx).nodus, None, feature, via, None);
         let wizard = matches!(self.step, Step::SignIn { setup: Some(_), .. });
         self.state.update(cx, AppState::refresh_servers);
         if wizard {

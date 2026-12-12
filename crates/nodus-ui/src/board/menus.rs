@@ -145,14 +145,14 @@ impl BoardCanvas {
             disabled(
                 // GOAL-013: a new goal, its tile at p.
                 item(&me, "New goal here…", Icon::Target, move |c, cx| {
-                    c.open_goal_dialog(Some(p), None, cx);
+                    c.open_goal_dialog(Some(p), None, Via::Menu, cx);
                 }),
                 in_archive || self.read_only(),
             ),
             disabled(
                 // RAIL-011, RAIL-161: a new rail, its top-left at p.
                 item(&me, "New rail here", Icon::TrainTrack, move |c, cx| {
-                    c.new_rail(Some(p), cx);
+                    c.new_rail(Some(p), Via::Menu, cx);
                 }),
                 in_archive || self.rails_locked(),
             ),
@@ -501,7 +501,7 @@ impl BoardCanvas {
         if !card.node.archived && !pursued && card.node.run_of.is_none() && !self.read_only() {
             let (session, title) = (id.clone(), crate::board::cards::present::title(card));
             items.push(item(me, "Make this a goal…", Icon::Target, move |c, cx| {
-                c.open_goal_dialog(None, Some((session.clone(), title.clone())), cx);
+                c.open_goal_dialog(None, Some((session.clone(), title.clone())), Via::Menu, cx);
             }));
         }
         // COORD-013, COORD-054

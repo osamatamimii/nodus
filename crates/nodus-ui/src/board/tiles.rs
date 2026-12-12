@@ -8,7 +8,14 @@ use serde_json::Value;
 use super::canvas::BoardCanvas;
 use crate::components::context_menu::MenuItem;
 use crate::components::icon::Icon;
+use crate::usage::Via;
 use nodus_board::geometry::Point;
+
+/// 29 USAGE-135: where a new automation's dialog was opened from, by where
+/// its tile goes: the board menu's spot, or none from the New grid.
+pub fn automation_via(tile_at: Option<(f64, f64)>) -> Via {
+    if tile_at.is_some() { Via::Menu } else { Via::Grid }
+}
 
 /// What a menu row does to the canvas.
 type Command = Box<dyn Fn(&mut BoardCanvas, &mut Context<'_, BoardCanvas>)>;
@@ -53,7 +60,7 @@ impl BoardCanvas {
                 items.push(item(
                     "Run now",
                     Icon::Play,
-                    Box::new(move |c, cx| c.run_action(id.clone(), name.clone(), cx)),
+                    Box::new(move |c, cx| c.run_action(id.clone(), name.clone(), Some(Via::Menu), cx)),
                 ));
             }
         }
@@ -210,7 +217,9 @@ impl BoardCanvas {
     }
 
     /// SCHED-045, SCHED-048: the action dialog as a new automation, its tile
-    /// at `at` (its top left, a tile's middle at the point) when given.
+    /// at `at` (its top left, a tile's middle at the point) when given: the
+    /// board menu's spot, or none from the New grid, which the automation
+    /// counts as once it's saved (29 USAGE-135, `automation_via`).
     pub(crate) fn new_automation(&mut self, at: Option<Point>, cx: &mut Context<'_, Self>) {
         let at = at.map(|p| {
             (

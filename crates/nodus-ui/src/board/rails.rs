@@ -33,6 +33,7 @@ use super::canvas::{BoardCanvas, Gesture};
 use super::scene::{FlowNode, NodeKind};
 use crate::components::context_menu::MenuItem;
 use crate::components::icon::Icon;
+use crate::usage::{Feature, Kind, Via};
 
 /// RAIL-028: the grab zone at a rail's bottom-right corner, in board units.
 pub const RESIZE_ZONE: f64 = 16.0;
@@ -482,6 +483,34 @@ pub fn delete_question(name: &str, tickets: usize) -> (String, String) {
     (format!("Delete “{name}”?"), message)
 }
 
+/// 29 USAGE-127: the kind of rail setting a change from its menus is: a
+/// pace, who works its tickets (`mode`), a brain given or taken away
+/// (`brain`, as `set_rail_mode` sets a rail's mode), a pause, or its
+/// checks; none for a name, a job, a spot or a size.
+pub fn setting_kind(patch: &RailPatch) -> Option<Kind> {
+    if patch.pace.is_some() {
+        Some(Kind::Pace)
+    } else if patch.processor.is_some() {
+        Some(Kind::Mode)
+    } else if patch.mode.is_some() {
+        Some(Kind::Brain)
+    } else if patch.paused.is_some() {
+        Some(Kind::Pause)
+    } else if patch.checks.is_some() {
+        Some(Kind::Checks)
+    } else {
+        None
+    }
+}
+
+/// 29 USAGE-126: an arrow between rails, counted as the transfer it has.
+pub fn transfer_kind(transfer: Transfer) -> Kind {
+    match transfer {
+        Transfer::Move => Kind::Move,
+        Transfer::Copy => Kind::Copy,
+    }
+}
+
 /// RAIL-032: what ⌫ asks for the rails selected, each a name and its
 /// tickets: one rail as `Delete rail…` does, several once for them all.
 pub fn delete_rails_question(rails: &[(String, usize)]) -> Option<(String, String)> {
@@ -877,7 +906,8 @@ impl BoardCanvas {
     /// RAIL-012: a new rail, its top-left at `at` (the board menu's spot) or
     /// its middle in the middle of the view; the board pans to it and its
     /// lane's field `What does it do?` takes the keyboard (RAIL-175).
-    pub(crate) fn new_rail(&mut self, at: Option<Point>, cx: &mut Context<'_, Self>) {
+    /// Counted once it's made, `via` its caller (29 USAGE-120).
+    pub(crate) fn new_rail(&mut self, at: Option<Point>, via: Via, cx: &mut Context<'_, Self>) {
         if self.rails_locked() {
             return;
         }
@@ -891,9 +921,10 @@ impl BoardCanvas {
         self.rails_do(
             cx,
             move |n, p| async move { n.rails().create(&p, at, middle).await },
-            |c, rail, cx| {
+            move |c, rail, cx| {
                 c.ensure_visible(Point { x: rail.x, y: rail.y }, Size { w: rail.w, h: rail.h }, cx);
                 c.rail_made(&rail, cx);
+                c.used(Feature::RailNew, via, None, cx);
             },
         );
     }
@@ -1182,6 +1213,7 @@ impl BoardCanvas {
                             pace: Some(f64::from(pace)),
                             ..RailPatch::default()
                         };
+                        c.setting_used(&patch, cx);
                         c.rail_step(&id, cx, |c, cx| c.change_rail(&id, patch, cx));
                     },
                 ));
@@ -1202,6 +1234,7 @@ impl BoardCanvas {
                         processor: Some(processor),
                         ..RailPatch::default()
                     };
+                    c.setting_used(&patch, cx);
                     c.rail_step(&id, cx, |c, cx| c.change_rail(&id, patch, cx));
                 },
             ));
@@ -1228,7 +1261,15 @@ impl BoardCanvas {
             mode: Some(mode),
             ..RailPatch::default()
         };
+        self.setting_used(&patch, cx);
         self.rail_step(id, cx, |c, cx| c.change_rail(id, patch, cx));
+    }
+
+    /// 29 USAGE-127: a rail's setting changed from one of its menus.
+    pub(crate) fn setting_used(&self, patch: &RailPatch, cx: &gpui::App) {
+        if let Some(kind) = setting_kind(patch) {
+            self.used(Feature::RailSetting, Via::Menu, Some(kind), cx);
+        }
     }
 
     /// RAIL-127: a rail's brain in the session window, as `Open its brain`
@@ -1243,14 +1284,12 @@ impl BoardCanvas {
 
     /// RAIL-094: `Pause`, `Go on`.
     fn pause_rail(&mut self, id: &str, paused: bool, cx: &mut Context<'_, Self>) {
-        self.change_rail(
-            id,
-            RailPatch {
-                paused: Some(paused),
-                ..RailPatch::default()
-            },
-            cx,
-        );
+        let patch = RailPatch {
+            paused: Some(paused),
+            ..RailPatch::default()
+        };
+        self.setting_used(&patch, cx);
+        self.change_rail(id, patch, cx);
     }
 
     /// RAIL-033: `Clear finished`.
@@ -1259,13 +1298,17 @@ impl BoardCanvas {
         self.rails_do(
             cx,
             move |n, p| async move { n.rails().clear(&p, &id).await },
-            |_, _, _| {},
+            |c, _, cx| c.used(Feature::RailSetting, Via::Menu, Some(Kind::Clear), cx),
         );
     }
 
-    /// RAIL-032: `Delete rail…`, asked first.
+    /// RAIL-032: `Delete rail…`, asked first; counted once it's answered yes.
     fn delete_rail(&mut self, id: &str, cx: &mut Context<'_, Self>) {
-        self.delete_rails_then(&[id.to_owned()], |_, _| {}, cx);
+        self.delete_rails_then(
+            &[id.to_owned()],
+            |c, cx| c.used(Feature::RailSetting, Via::Menu, Some(Kind::Delete), cx),
+            cx,
+        );
     }
 
     /// RAIL-032: deletes these rails, asked first, then does `then`. A
@@ -1525,7 +1568,11 @@ impl BoardCanvas {
             let _ = this.update(cx, |c, cx| {
                 // Only this one; the bar, and the others, stay as they are.
                 let state = match added {
-                    Ok(id) => Prep::Landed(id),
+                    Ok(id) => {
+                        // 29 USAGE-122: from the add bar, once it's there.
+                        c.used(Feature::TicketAdd, Via::Field, None, cx);
+                        Prep::Landed(id)
+                    }
                     Err((draft, error)) => Prep::Failed { draft, error },
                 };
                 c.chip_now(key, state, cx);
@@ -1762,9 +1809,13 @@ impl BoardCanvas {
             })
             .await
             .map_err(|err| err.message().to_owned())?;
-            if let Some(key) = chip {
-                let _ = this.update(cx, |c, cx| c.chip_now(key, Prep::Landed(added.id), cx));
-            }
+            let _ = this.update(cx, |c, cx| {
+                // 29 USAGE-122: from the ticket card.
+                c.used(Feature::TicketAdd, Via::Card, None, cx);
+                if let Some(key) = chip {
+                    c.chip_now(key, Prep::Landed(added.id), cx);
+                }
+            });
             Ok(())
         })
     }
@@ -1800,7 +1851,8 @@ impl BoardCanvas {
     /// TICKET-036: ▶ (or the menu's `Start session`): a Claude session on the
     /// loose ticket beside it, without opening its window; the board pans
     /// to show it. A failure says why, and the ticket needs the user.
-    pub(crate) fn start_ticket_here(&mut self, id: &str, cx: &mut Context<'_, Self>) {
+    /// Counted once it has started, `via` its caller (29 USAGE-123).
+    pub(crate) fn start_ticket_here(&mut self, id: &str, via: Via, cx: &mut Context<'_, Self>) {
         if !self.ticket(id).is_some_and(|t| self.can_start_here(t)) {
             return;
         }
@@ -1821,6 +1873,7 @@ impl BoardCanvas {
                         let size = nodus_board::geometry::card_size(Some(&card.node));
                         c.state.update(cx, |s, cx| s.upsert_card(card, cx));
                         c.ensure_visible(Point { x, y }, size, cx);
+                        c.used(Feature::TicketPlay, via, None, cx);
                     }
                     Err(err) => c.show_toast(err.ipc_message(), cx),
                 }
@@ -1953,7 +2006,7 @@ impl BoardCanvas {
         if self.can_start_here(ticket) {
             let id = id.to_owned();
             items.push(item(me, "Start session", Icon::Play, move |c, cx| {
-                c.start_ticket_here(&id, cx);
+                c.start_ticket_here(&id, Via::Menu, cx);
             }));
         }
         let runs = !ticket.is_loose();
@@ -2006,13 +2059,13 @@ impl BoardCanvas {
         self.selected_ids(|k| matches!(k, NodeKind::Ticket { .. }))
     }
 
-    /// RAIL-084: `Retry`, or `Retry with a note…`.
+    /// RAIL-084: `Retry`, or `Retry with a note…`, from a ticket's menu.
     pub(crate) fn retry_ticket(&mut self, id: &str, note: Option<String>, cx: &mut Context<'_, Self>) {
         let id = id.to_owned();
         self.rails_do(
             cx,
             move |n, p| async move { n.rails().retry(&p, &id, note.as_deref()).await },
-            |_, _, _| {},
+            |c, _, cx| c.used(Feature::TicketRetry, Via::Menu, None, cx),
         );
     }
 
@@ -2026,13 +2079,13 @@ impl BoardCanvas {
         );
     }
 
-    /// RAIL-084: `Mark done`.
+    /// RAIL-084: `Mark done`, from a ticket's menu.
     fn mark_ticket_done(&mut self, id: &str, cx: &mut Context<'_, Self>) {
         let id = id.to_owned();
         self.rails_do(
             cx,
             move |n, p| async move { n.rails().mark_done(&p, &id).await },
-            |_, _, _| {},
+            |c, _, cx| c.used(Feature::TicketMarkDone, Via::Menu, None, cx),
         );
     }
 
@@ -2170,8 +2223,10 @@ impl BoardCanvas {
                 for id in &held {
                     c.busy.remove(id);
                 }
-                if let Err(err) = done {
-                    c.show_toast(err.ipc_message(), cx);
+                match done {
+                    // 29 USAGE-122: once a drop.
+                    Ok(_) => c.used(Feature::TicketAdd, Via::Note, None, cx),
+                    Err(err) => c.show_toast(err.ipc_message(), cx),
                 }
                 c.rebuild(cx);
             });
@@ -2254,6 +2309,7 @@ impl BoardCanvas {
                         Ok(_) => {
                             c.rails.take = None;
                             window.focus(&focus, cx);
+                            c.used(Feature::TicketAdd, Via::Session, None, cx);
                         }
                         Err(err) => {
                             if let Some(t) = c.rails.take.as_mut().filter(|t| t.session == session) {
@@ -2292,13 +2348,14 @@ impl BoardCanvas {
             Some(Transfer::Copy) => Transfer::Move,
             None => return,
         };
-        self.set_transfer(link_id, next, cx);
+        self.set_transfer(link_id, next, Via::Button, cx);
     }
 
     /// RAIL-102: an arrow between rails set to move or copy, from its chip
     /// or from `Moves` and `Copies` in a rail's sentence (RAIL-189): shown
-    /// at once, and a step for ⌘Z (BOARD-191).
-    pub(crate) fn set_transfer(&mut self, link_id: &str, next: Transfer, cx: &mut Context<'_, Self>) {
+    /// at once, and a step for ⌘Z (BOARD-191). Counted as the transfer it
+    /// now has, `via` its caller (29 USAGE-126).
+    pub(crate) fn set_transfer(&mut self, link_id: &str, next: Transfer, via: Via, cx: &mut Context<'_, Self>) {
         let Some(board) = self.board.as_ref() else { return };
         let Some(link) = board.links.iter().find(|l| l.id == link_id) else {
             return;
@@ -2306,6 +2363,7 @@ impl BoardCanvas {
         if transfer_of(board, link).is_none() || link.transfer == Some(next) {
             return;
         }
+        self.used(Feature::RailArrow, via, Some(transfer_kind(next)), cx);
         let mut change = nodus_board::drawing::Change::default();
         change.link(
             Some(link.clone()),

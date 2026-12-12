@@ -294,7 +294,7 @@ impl Render for Shell {
                 run: self.board.clone().map(|board| {
                     std::rc::Rc::new(move |action: &nodus_domain::ProjectAction, cx: &mut gpui::App| {
                         let (id, name) = (action.id.clone(), action.name.clone());
-                        board.update(cx, |c, cx| c.run_action(id, name, cx));
+                        board.update(cx, |c, cx| c.run_action(id, name, None, cx));
                     }) as crate::actions::RunHook
                 }),
             };

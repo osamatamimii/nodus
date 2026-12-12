@@ -633,7 +633,9 @@ impl Render for ProjectRail {
                     });
                 })
                 // UI-261: adds a project and opens it.
-                .on_click(move |_, _, cx| add_state.update(cx, |s, cx| s.add_project(None, true, cx)))
+                .on_click(move |_, _, cx| {
+                    add_state.update(cx, |s, cx| s.add_project(None, true, crate::usage::Via::Button, cx));
+                })
                 .child(icon(
                     Icon::Plus,
                     18.,

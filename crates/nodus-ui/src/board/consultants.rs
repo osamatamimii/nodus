@@ -13,6 +13,7 @@ use super::canvas::BoardCanvas;
 use super::moments::POP_MS;
 use crate::components::context_menu::MenuItem;
 use crate::components::icon::Icon;
+use crate::usage::{Feature, Via};
 
 /// CONS-052: the brain opens with the caret at the start of the line that
 /// says what to write, its sixth (`brain_text`).
@@ -45,7 +46,8 @@ impl BoardCanvas {
     }
 
     /// CONS-051, CONS-052: makes the consultant in the data folder with its
-    /// card mid-view, then opens its brain to write in.
+    /// card mid-view, then opens its brain to write in; from the New grid
+    /// (29 USAGE-130).
     pub(crate) fn create_consultant(
         &mut self,
         name: String,
@@ -72,6 +74,7 @@ impl BoardCanvas {
                     let _ = this.update(cx, |c, cx| {
                         c.upsert_consultant(made.card, cx);
                         c.show_brain(made.brain, true, cx);
+                        c.used(Feature::ConsultantNew, Via::Grid, None, cx);
                     });
                     Ok(())
                 }
@@ -129,8 +132,9 @@ impl BoardCanvas {
     }
 
     /// CONS-070: Ask: a chat with a fresh copy of the consultant, beside its
-    /// card, opened.
-    pub(crate) fn ask_consultant(&mut self, id: &str, cx: &mut Context<'_, Self>) {
+    /// card, opened. Counted once it has started, `via` its caller (29
+    /// USAGE-131).
+    pub(crate) fn ask_consultant(&mut self, id: &str, via: Via, cx: &mut Context<'_, Self>) {
         if self.read_only() {
             return;
         }
@@ -150,6 +154,7 @@ impl BoardCanvas {
                     c.state.update(cx, |s, cx| s.upsert_card(card, cx));
                     c.ensure_visible(at, size, cx);
                     c.state.update(cx, |s, cx| s.open_terminal(&id, cx));
+                    c.used(Feature::ConsultantAsk, via, None, cx);
                 }
                 Err(err) => c.show_toast(err.message().to_owned(), cx),
             });
@@ -202,9 +207,12 @@ impl BoardCanvas {
             .await;
             match done {
                 Ok(done) => {
-                    // CONS-087: the ticket Correct made, on the board at once.
-                    if let Some(ticket) = done.ticket.clone() {
-                        let _ = this.update(cx, |c, cx| {
+                    let ticket = done.ticket.clone();
+                    let _ = this.update(cx, |c, cx| {
+                        // 29 USAGE-132: once the core has it.
+                        c.used(Feature::ConsultantReview, Via::Card, None, cx);
+                        // CONS-087: the ticket Correct made, on the board at once.
+                        if let Some(ticket) = ticket {
                             c.state.update(cx, |s, cx| {
                                 if let Some(board) = s.board.as_mut()
                                     && !board.tickets.iter().any(|t| t.id == ticket.id)
@@ -213,8 +221,8 @@ impl BoardCanvas {
                                 }
                                 cx.notify();
                             });
-                        });
-                    }
+                        }
+                    });
                     Ok(done)
                 }
                 Err(err) => Err(err.message().to_owned()),
@@ -267,7 +275,7 @@ impl BoardCanvas {
             item(
                 format!("Ask {}…", consultant_title(&card.name)),
                 Icon::MessageSquare,
-                Box::new(move |c, cx| c.ask_consultant(&ask, cx)),
+                Box::new(move |c, cx| c.ask_consultant(&ask, Via::Menu, cx)),
             ),
             item(
                 "Edit brain".to_owned(),

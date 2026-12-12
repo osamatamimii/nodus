@@ -713,6 +713,13 @@ impl Nodus {
         self.inner.board.watcher().unwatch_all();
         self.inner.docs.forget_all();
         self.inner.views.flush();
+        // USAGE-159: an update the app downloaded by itself goes in as it
+        // quits; Restart to Update counted its press.
+        if self.inner.updater.installs_on_quit() {
+            use crate::usage::{Board, By, Feature, Via};
+            self.usage()
+                .record(Feature::UpdateInstall, Via::Auto, None, By::You, Board::Laptop);
+        }
         // USAGE-011, USAGE-015: the day's open time, and the last batch.
         self.inner.usage.quit(&self.inner);
         self.inner.store.flush();

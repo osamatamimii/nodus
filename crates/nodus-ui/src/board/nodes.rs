@@ -56,7 +56,7 @@ use nodus_domain::{BoardNote, BoardShape, BoardView, NodePatch, Rect, SessionCar
 use super::canvas::BoardCanvas;
 use super::units::fu;
 use crate::theme;
-use crate::usage::Via;
+use crate::usage::{Feature, Via};
 
 /// What the canvas tells every node it draws.
 #[derive(Debug, Clone, PartialEq)]
@@ -402,7 +402,7 @@ impl BoardActions {
     /// CONS-070: Ask on a consultant's card: a chat with a fresh copy.
     pub fn ask_consultant(&self, id: &str, cx: &mut App) {
         let id = id.to_owned();
-        self.with(cx, move |c, cx| c.ask_consultant(&id, cx));
+        self.with(cx, move |c, cx| c.ask_consultant(&id, Via::Card, cx));
     }
 
     /// CONS-059: a consultant's line of sessions, to show the first.
@@ -573,6 +573,11 @@ impl BoardActions {
     pub fn raise(&self, id: &str, raised: bool, cx: &mut App) {
         let id = id.to_owned();
         self.with(cx, move |c, cx| c.raise(id, raised, cx));
+    }
+
+    /// One use of a feature with no kind, on this board (29 USAGE-051).
+    pub fn used(&self, feature: Feature, via: Via, cx: &mut App) {
+        self.with(cx, move |c, cx| c.used(feature, via, None, cx));
     }
 
     /// A click on a control inside a node still selects the node, as React

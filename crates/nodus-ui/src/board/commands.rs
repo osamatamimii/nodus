@@ -1438,7 +1438,10 @@ impl BoardCanvas {
     // ---- runs and notifications ----------------------------------------------------------
 
     /// BOARD-104: a run of an action, at the new-session spot for a card.
-    pub fn run_action(&mut self, action_id: String, action_name: String, cx: &mut Context<'_, Self>) {
+    /// An automation's run from its tile counts once it has started, `via`
+    /// the tile's menu (29 USAGE-136); the actions rail's (`None`) counts as
+    /// a new session where its button is pressed (USAGE-060).
+    pub fn run_action(&mut self, action_id: String, action_name: String, via: Option<Via>, cx: &mut Context<'_, Self>) {
         let spot = spot_for_new_session(self.dock(), self.cards(), CARD_SIZE, &self.notes_in_the_way());
         let opts = CreateSessionOptions {
             x: js::round(spot.x),
@@ -1456,7 +1459,12 @@ impl BoardCanvas {
             })
             .await;
             let _ = this.update(cx, |c, cx| match created {
-                Ok(card) => c.state.update(cx, |s, cx| s.upsert_card(card, cx)),
+                Ok(card) => {
+                    c.state.update(cx, |s, cx| s.upsert_card(card, cx));
+                    if let Some(via) = via {
+                        c.used(Feature::AutomationRun, via, None, cx);
+                    }
+                }
                 Err(err) => c.show_toast(format!("Couldn't run {action_name}: {}", message(&err)), cx),
             });
         })

@@ -124,7 +124,7 @@ impl CardActions for CanvasActions {
     }
     fn open_changes(&self, session_id: &str, cx: &mut App) {
         if let Some(state) = self.state(cx) {
-            crate::git::open_diff_for(&state, Some(session_id), cx);
+            crate::git::open_diff_for(&state, Some(session_id), crate::usage::Via::Card, cx);
         }
     }
     fn open_terminal(&self, session_id: &str, cx: &mut App) {
@@ -201,6 +201,10 @@ impl CardActions for CanvasActions {
     }
     fn raise(&self, session_id: &str, raised: bool, cx: &mut App) {
         self.0.raise(session_id, raised, cx);
+    }
+    fn drawer_pinned(&self, cx: &mut App) {
+        self.0
+            .used(crate::usage::Feature::DrawerOpen, crate::usage::Via::Card, cx);
     }
     fn set_stack_query(&self, query: &str, cx: &mut App) {
         self.0.set_stack_query(query, cx);

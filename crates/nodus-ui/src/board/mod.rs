@@ -54,7 +54,7 @@ mod section;
 pub(crate) mod shapes;
 mod store;
 pub(crate) mod ticket_drag;
-mod tiles;
+pub(crate) mod tiles;
 pub mod units;
 pub mod viewport;
 
@@ -280,8 +280,8 @@ impl Make {
             Make::Consultant => b.open_consultant_dialog(cx),
             // DOC-062: the New doc dialog, its card to go mid-view.
             Make::Doc => b.open_doc_dialog(None, Via::Grid, cx),
-            Make::Rail => b.new_rail(None, cx),
-            Make::Goal => b.open_goal_dialog(None, None, cx),
+            Make::Rail => b.new_rail(None, Via::Grid, cx),
+            Make::Goal => b.open_goal_dialog(None, None, Via::Grid, cx),
             // BOARD-144: the New view dialog (spec 04), centred in view.
             Make::View => b.open_view_dialog(None, Via::Grid, cx),
             Make::Automation => b.new_automation(None, cx),

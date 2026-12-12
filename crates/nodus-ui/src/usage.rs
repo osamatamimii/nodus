@@ -346,4 +346,246 @@ mod tests {
         );
         records_as_you(&places).await;
     }
+
+    /// What each of a rail's menus changes: a pace, who works its tickets,
+    /// its brain, a pause, its checks.
+    fn rail_settings() -> [nodus_board::rails::RailPatch; 5] {
+        use nodus_board::rails::RailPatch;
+        use nodus_domain::{RailMode, RailProcessor};
+        [
+            RailPatch {
+                pace: Some(2.0),
+                ..RailPatch::default()
+            },
+            RailPatch {
+                processor: Some(RailProcessor::Session),
+                ..RailPatch::default()
+            },
+            RailPatch {
+                mode: Some(RailMode::Brain),
+                ..RailPatch::default()
+            },
+            RailPatch {
+                paused: Some(true),
+                ..RailPatch::default()
+            },
+            RailPatch {
+                checks: Some(None),
+                ..RailPatch::default()
+            },
+        ]
+    }
+
+    #[test]
+    fn usage_127_a_rail_setting_counts_as_what_its_menu_changed() {
+        use crate::board::rails::setting_kind;
+        use nodus_board::rails::RailPatch;
+        let kinds: Vec<Option<Kind>> = rail_settings().iter().map(setting_kind).collect();
+        assert_eq!(
+            kinds,
+            [Kind::Pace, Kind::Mode, Kind::Brain, Kind::Pause, Kind::Checks].map(Some)
+        );
+        // A name, a job, a spot or a size isn't a setting.
+        let renamed = RailPatch {
+            name: Some("Review".into()),
+            job: Some("Reviews".into()),
+            x: Some(1.0),
+            w: Some(400.0),
+            ..RailPatch::default()
+        };
+        assert_eq!(setting_kind(&renamed), None);
+    }
+
+    #[test]
+    fn usage_126_an_arrow_counts_as_its_transfer() {
+        use crate::board::rails::transfer_kind;
+        use nodus_domain::Transfer;
+        assert_eq!(
+            [Transfer::Move, Transfer::Copy].map(transfer_kind),
+            [Kind::Move, Kind::Copy]
+        );
+    }
+
+    #[test]
+    fn usage_135_a_new_automation_counts_where_its_dialog_opened() {
+        use crate::board::tiles::automation_via;
+        assert_eq!(automation_via(Some((120.0, 80.0))), Via::Menu, "the board menu's spot");
+        assert_eq!(automation_via(None), Via::Grid, "the New grid");
+    }
+
+    #[test]
+    fn usage_154_a_setting_counts_as_its_section() {
+        use crate::settings::Section;
+        let kinds: Vec<Kind> = Section::ALL.iter().filter_map(|s| s.usage_kind()).collect();
+        assert_eq!(
+            kinds,
+            Feature::SettingsChange.kinds(),
+            "one kind a section that changes settings, in the sidebar's order"
+        );
+        assert_eq!(Section::Phones.usage_kind(), None, "Phones changes no settings");
+    }
+
+    /// What each place part B's rails, longer work, card extras and app
+    /// entries name records (USAGE-120…USAGE-159), as the code calls
+    /// [`used`] (through `BoardCanvas::used`, `AppState::used` or itself):
+    /// a rail setting by what changed, an arrow by its transfer, a setting
+    /// by its section, a new automation by where its dialog opened, the
+    /// rest with the via each caller gives.
+    #[tokio::test]
+    async fn usage_120_to_159_each_place_records_a_use_part_b_lists() {
+        use crate::board::rails::{setting_kind, transfer_kind};
+        use crate::board::tiles::automation_via;
+        use crate::settings::Section;
+        use Feature as F;
+        use Via as V;
+        use nodus_domain::Transfer;
+        let (dock, key) = ink_vias();
+        let (moves, copies) = (Some(transfer_kind(Transfer::Move)), Some(transfer_kind(Transfer::Copy)));
+        let (laptop, server, github) = (Some(Kind::Laptop), Some(Kind::Server), Some(Kind::Github));
+        let mut places: Vec<(F, V, Option<Kind>)> = vec![
+            // USAGE-120, USAGE-121: the board menu and the New grid; the
+            // lane's guess and field, and `Next after`.
+            (F::RailNew, V::Menu, None),
+            (F::RailNew, V::Grid, None),
+            (F::RailDraft, V::Lane, None),
+            (F::RailDraft, V::Field, None),
+            (F::RailDraft, V::Arrow, None),
+            // USAGE-122…USAGE-125
+            (F::TicketAdd, V::Field, None),
+            (F::TicketAdd, V::Card, None),
+            (F::TicketAdd, V::Note, None),
+            (F::TicketAdd, V::Session, None),
+            (F::TicketPlay, V::Card, None),
+            (F::TicketPlay, V::Menu, None),
+            (F::TicketRetry, V::Menu, None),
+            (F::TicketMarkDone, V::Menu, None),
+            // USAGE-126: drawn from a rail to a rail, as `link_add` takes
+            // it, and switched by its chip or a rail's sentence.
+            (F::RailArrow, dock, moves),
+            (F::RailArrow, key, moves),
+            (F::RailArrow, V::Edge, moves),
+            (F::RailArrow, V::Button, copies),
+            (F::RailArrow, V::Menu, moves),
+            // USAGE-127: Clear finished, Delete rail…, and checks asked of
+            // Claude.
+            (F::RailSetting, V::Menu, Some(Kind::Clear)),
+            (F::RailSetting, V::Menu, Some(Kind::Delete)),
+            (F::RailSetting, V::Menu, Some(Kind::Checks)),
+            // USAGE-128…USAGE-136
+            (F::CoordinatorNew, V::Grid, None),
+            (F::ConsultantNew, V::Grid, None),
+            (F::ConsultantAsk, V::Card, None),
+            (F::ConsultantAsk, V::Menu, None),
+            (F::ConsultantReview, V::Card, None),
+            (F::GoalNew, V::Menu, None),
+            (F::GoalNew, V::Grid, None),
+            (F::GoalCheckIn, V::Menu, None),
+            (F::AutomationRun, V::Menu, None),
+            // USAGE-150…USAGE-159
+            (F::DrawerOpen, V::Card, None),
+            (F::ChangesOpen, V::Card, None),
+            (F::ChangesOpen, V::TitleBar, None),
+            (F::WhatsNew, V::Auto, None),
+            (F::ProblemReport, V::Menu, None),
+            (F::ProjectAdd, V::Button, laptop),
+            (F::ProjectAdd, V::Menu, laptop),
+            (F::ProjectAdd, V::Drop, laptop),
+            (F::ProjectAdd, V::Panel, server),
+            (F::ProjectAdd, V::Panel, github),
+            (F::ServerConnect, V::Panel, None),
+            (F::CallJoin, V::Button, None),
+            (F::PhonePair, V::Panel, None),
+            (F::UpdateInstall, V::Button, None),
+        ];
+        // USAGE-127: each menu's change, by what it changes.
+        places.extend(
+            rail_settings()
+                .iter()
+                .map(|patch| (F::RailSetting, V::Menu, setting_kind(patch))),
+        );
+        // USAGE-135: from the board menu's spot, or the New grid.
+        places.extend([Some((0.0, 0.0)), None].map(|at| (F::AutomationNew, automation_via(at), None)));
+        // USAGE-154: each section that changes settings.
+        places.extend(
+            Section::ALL
+                .iter()
+                .filter_map(|s| s.usage_kind())
+                .map(|kind| (F::SettingsChange, V::Panel, Some(kind))),
+        );
+        records_as_you(&places).await;
+    }
+
+    /// The code outside tests in these crates' `src`: each file up to its
+    /// first `#[cfg(test)]`, and no test-only file (`core_tests.rs`).
+    fn code_of(crates: &[&str]) -> String {
+        fn walk(dir: &std::path::Path, out: &mut String) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if name.ends_with(".rs") && !name.ends_with("tests.rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    out.push_str(text.split("#[cfg(test)]").next().unwrap_or_default());
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut out = String::new();
+        for name in crates {
+            walk(&root.join(name).join("src"), &mut out);
+        }
+        out
+    }
+
+    /// Whether `code` names `feature`, as `Feature::Name` or `F::Name`.
+    fn names(code: &str, feature: Feature) -> bool {
+        let name = format!("{feature:?}");
+        ["Feature::", "F::"].iter().any(|prefix| {
+            let needle = format!("{prefix}{name}");
+            code.match_indices(&needle).any(|(at, _)| {
+                let word = |c: char| c.is_alphanumeric() || c == '_';
+                !code[..at].ends_with(word) && !code[at + needle.len()..].starts_with(word)
+            })
+        })
+    }
+
+    /// USAGE-050: every feature is recorded somewhere: by you, where the
+    /// app's code (nodus-ui, or nodus-core's schedules and quit) names it
+    /// outside tests, or, marked here, only by Claude, in nodus-tools'
+    /// `counts` (USAGE-170). A new feature fails this until it's wired or
+    /// marked.
+    #[test]
+    fn usage_050_every_feature_is_recorded_somewhere() {
+        use Feature as F;
+        const ONLY_BY_CLAUDE: [Feature; 7] = [
+            F::DrawingEdit,
+            F::BoardChange,
+            F::BoardLook,
+            F::PageShow,
+            F::VisualShow,
+            F::FormAsk,
+            F::CoordinatorMessage,
+        ];
+        let yours = code_of(&["nodus-ui", "nodus-core"]);
+        let claudes = code_of(&["nodus-tools"]);
+        for &feature in Feature::ALL {
+            let name = feature.as_str();
+            if ONLY_BY_CLAUDE.contains(&feature) {
+                assert!(
+                    !names(&yours, feature),
+                    "{name} is marked as Claude's only, but the app records it"
+                );
+                assert!(
+                    names(&claudes, feature),
+                    "{name} is marked as Claude's, but no tool records it"
+                );
+            } else {
+                assert!(
+                    names(&yours, feature),
+                    "nothing in the app records {name}: wire it where part B says, or mark it as only Claude's"
+                );
+            }
+        }
+    }
 }

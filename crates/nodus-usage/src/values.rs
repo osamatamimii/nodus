@@ -102,7 +102,7 @@ values! {
         Terminal = "terminal",
         /// The floating capture panel.
         Capture = "capture",
-        /// The capture panel's Send, or a Settings pane.
+        /// The capture panel's Send, a Settings pane, or the server dialog.
         Panel = "panel",
         /// A card's own controls.
         Card = "card",
@@ -112,12 +112,12 @@ values! {
         Selection = "selection",
         /// The board's dock tools.
         Dock = "dock",
-        /// A shape's edge dots.
+        /// A shape's edge dots, or a rail's port.
         Edge = "edge",
         Paste = "paste",
         /// The file picker.
         Picker = "picker",
-        /// Files dropped from the OS.
+        /// Files or folders dropped from the OS.
         Drop = "drop",
         /// A guess picked in an empty rail's lane.
         Lane = "lane",
@@ -133,7 +133,7 @@ values! {
         Schedule = "schedule",
         /// The app by itself.
         Auto = "auto",
-        /// The session window's title bar.
+        /// The title bar's Changes.
         TitleBar = "title_bar",
     }
 }
@@ -179,7 +179,6 @@ values! {
         Checks = "checks",
         // settings_change
         Appearance = "appearance",
-        Board = "board",
         CaptureVoice = "capture_voice",
         Notifications = "notifications",
         Updates = "updates",
@@ -253,18 +252,18 @@ impl Feature {
             Self::RailNew => &[Menu, Grid, Tool],
             Self::RailDraft => &[Lane, Arrow, Field],
             Self::TicketAdd => &[Field, Card, Note, Session, Tool, Brain],
-            Self::TicketPlay | Self::ConsultantAsk | Self::ConsultantReview | Self::DrawerOpen => &[Card],
-            Self::TicketRetry | Self::TicketMarkDone => &[Card, Tool],
-            Self::RailArrow => &[Dock, Menu],
+            Self::TicketPlay | Self::ConsultantAsk => &[Card, Menu],
+            Self::ConsultantReview | Self::DrawerOpen => &[Card],
+            Self::TicketRetry | Self::TicketMarkDone => &[Menu, Tool],
+            Self::RailArrow => &[Dock, Shortcut, Edge, Button, Menu],
             Self::RailSetting | Self::ProblemReport => &[Menu],
             Self::CoordinatorNew | Self::ConsultantNew => &[Grid],
-            Self::GoalNew => &[Menu, Grid, Card],
-            Self::GoalCheckIn | Self::AutomationRun => &[Card, Schedule],
-            Self::AutomationNew => &[Menu, Grid],
+            Self::GoalNew | Self::AutomationNew => &[Menu, Grid],
+            Self::GoalCheckIn | Self::AutomationRun => &[Menu, Schedule],
             Self::ChangesOpen => &[Card, TitleBar],
-            Self::WhatsNew => &[Auto, Menu],
+            Self::WhatsNew => &[Auto],
             Self::SettingsChange | Self::ServerConnect | Self::PhonePair => &[Panel],
-            Self::ProjectAdd => &[Menu, Tool],
+            Self::ProjectAdd => &[Button, Menu, Drop, Panel, Tool],
             Self::CallJoin => &[Button],
             Self::UpdateInstall => &[Button, Auto],
         }
@@ -282,15 +281,7 @@ impl Feature {
             Self::SelectionAsk => &[Answer, Change, Session, Into],
             Self::RailArrow => &[Move, Copy],
             Self::RailSetting => &[Pace, Mode, Brain, Pause, Clear, Delete, Checks],
-            Self::SettingsChange => &[
-                Appearance,
-                Board,
-                CaptureVoice,
-                Notifications,
-                Updates,
-                Servers,
-                Privacy,
-            ],
+            Self::SettingsChange => &[Appearance, CaptureVoice, Notifications, Updates, Servers, Privacy],
             Self::ProjectAdd => &[Laptop, Server, Github],
             _ => &[],
         }

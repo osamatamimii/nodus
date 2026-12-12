@@ -169,6 +169,9 @@ impl PhonesPane {
                 name: new.name.clone(),
             };
             pairing._expiry = None;
+            // 29 USAGE-158: once a phone has paired.
+            let (feature, via) = (crate::usage::Feature::PhonePair, crate::usage::Via::Panel);
+            crate::usage::used(&self.state.read(cx).nodus, None, feature, via, None);
         }
         if let Some(id) = &self.confirm
             && !paired.iter().any(|phone| phone.id == *id)

@@ -40,6 +40,7 @@ use crate::components::tooltip::native_tooltip_within;
 use crate::components::tween::enter;
 use crate::theme::tokens::*;
 use crate::theme::{self, ai, fonts, motion};
+use crate::usage::{Feature, Kind, Via};
 
 /// CHECK-101: the menu's width, in px.
 pub const MENU_W: f32 = 320.0;
@@ -490,6 +491,7 @@ impl BoardCanvas {
             checks: Some(checks),
             ..RailPatch::default()
         };
+        self.setting_used(&patch, cx);
         self.rail_step(rail, cx, |c, cx| c.change_rail(rail, patch, cx));
     }
 
@@ -538,6 +540,8 @@ impl BoardCanvas {
             self.show_toast(checks::BEING_CHANGED.to_owned(), cx);
             return;
         }
+        // 29 USAGE-127: its checks asked of Claude, from its menus.
+        self.used(Feature::RailSetting, Via::Menu, Some(Kind::Checks), cx);
         self.rails.checks.work.insert(rail.to_owned(), work);
         let (nodus, rt) = (self.nodus(cx), crate::board::core_rt(cx));
         let fut = call(nodus, self.project_id.clone(), rail.to_owned());

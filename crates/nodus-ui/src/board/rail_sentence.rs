@@ -358,7 +358,7 @@ impl BoardCanvas {
                     disabled: false,
                     on_select: std::rc::Rc::new(move |_, cx| {
                         if let Some(canvas) = me.upgrade() {
-                            canvas.update(cx, |c, cx| c.set_transfer(&id, transfer, cx));
+                            canvas.update(cx, |c, cx| c.set_transfer(&id, transfer, crate::usage::Via::Menu, cx));
                         }
                     }),
                 });

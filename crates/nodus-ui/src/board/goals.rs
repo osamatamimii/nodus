@@ -9,13 +9,16 @@ use serde_json::json;
 use super::canvas::BoardCanvas;
 use crate::components::context_menu::MenuItem;
 use crate::components::icon::Icon;
+use crate::usage::{Feature, Via};
 
 /// What the New goal dialog was opened for (GOAL-010…GOAL-013): where the
-/// tile goes, and the session to make a goal's, with its title.
+/// tile goes, and the session to make a goal's, with its title; and where
+/// it was opened from, which the goal counts as (29 USAGE-133).
 #[derive(Debug, Clone, PartialEq)]
 pub struct GoalAsk {
     pub at: Option<Point>,
     pub session: Option<(String, String)>,
+    pub via: Via,
 }
 
 /// What a menu row does to the canvas.
@@ -27,9 +30,10 @@ impl BoardCanvas {
         &mut self,
         at: Option<Point>,
         session: Option<(String, String)>,
+        via: Via,
         cx: &mut Context<'_, Self>,
     ) {
-        self.goal_dialog = Some(GoalAsk { at, session });
+        self.goal_dialog = Some(GoalAsk { at, session, via });
         cx.notify();
     }
 
@@ -59,11 +63,13 @@ impl BoardCanvas {
             "sessionId": ask.session.as_ref().map(|(id, _)| id.clone()),
         });
         let state = self.state.clone();
-        cx.spawn(async move |_, cx| {
+        let via = ask.via;
+        cx.spawn(async move |this, cx| {
             let created =
                 crate::board::on_core(&rt, async move { nodus.goals().create(&project_id, &raw).await }).await;
             match created {
                 Ok(goal) => {
+                    let _ = this.update(cx, |c, cx| c.used(Feature::GoalNew, via, None, cx));
                     cx.update(|cx| state.update(cx, |s, cx| s.show_node(goal.id, cx)));
                     Ok(())
                 }
@@ -156,14 +162,16 @@ impl BoardCanvas {
         items
     }
 
+    /// GOAL-032: `Check in now`, from a goal's menu (29 USAGE-134).
     fn check_in_goal(&mut self, id: &str, cx: &mut Context<'_, Self>) {
         let (nodus, rt) = (self.nodus(cx), crate::board::core_rt(cx));
         let (project_id, id) = (self.project_id.clone(), id.to_owned());
         cx.spawn(async move |this, cx| {
             let done = crate::board::on_core(&rt, async move { nodus.goals().check_in(&project_id, &id).await }).await;
-            if let Err(err) = done {
-                let _ = this.update(cx, |c, cx| c.show_toast(err.ipc_message(), cx));
-            }
+            let _ = this.update(cx, |c, cx| match done {
+                Ok(_) => c.used(Feature::GoalCheckIn, Via::Menu, None, cx),
+                Err(err) => c.show_toast(err.ipc_message(), cx),
+            });
         })
         .detach();
     }

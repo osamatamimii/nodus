@@ -826,6 +826,14 @@ impl Updater {
         RestartOutcome::Failed
     }
 
+    /// Whether quitting now puts in an update the app downloaded by itself
+    /// ([`Self::on_will_quit`]'s swap), not one Restart to Update asked for:
+    /// what 29 USAGE-159 counts as the app's own.
+    pub fn installs_on_quit(&self) -> bool {
+        let inner = self.lock();
+        inner.staged.is_some() && inner.swap_on_quit && !inner.swapping && !inner.relaunch
+    }
+
     /// UPD-057/058: on macOS, at quit with an update staged, starts the swap
     /// script detached: it waits for this process to exit, puts the new app
     /// in place of this one, and opens it after Restart to Update. Once per

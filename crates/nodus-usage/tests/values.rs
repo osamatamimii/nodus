@@ -140,7 +140,6 @@ const KINDS: &[&str] = &[
     "delete",
     "checks",
     "appearance",
-    "board",
     "capture_voice",
     "notifications",
     "updates",

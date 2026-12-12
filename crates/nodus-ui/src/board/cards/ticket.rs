@@ -952,7 +952,7 @@ impl crate::board::canvas::BoardCanvas {
             })
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
-                this.start_ticket_here(&id, cx);
+                this.start_ticket_here(&id, crate::usage::Via::Card, cx);
             }))
             .child(super::icons::card_icon(
                 super::icons::CardIcon::PlayFilled,

@@ -1,6 +1,6 @@
 # 29 · Usage
 
-Parts A, C and D are built (T-223, T-225, T-224), and part B's sessions, chat, bar, capture and voice and Claude's tool calls (T-226), and the board, views, pages and docs (T-227); the rest of part B isn't yet (T-228), so rails' and the app's own features aren't recorded. Nodus counts which of its features get used, so we can see what people rely on and what hardly anyone touches, without sending anything anyone typed, said or made. Counts go to PostHog's EU cloud. A PostHog dashboard and a **Feature usage** view on the board read them, and a feature hardly anyone tries becomes an idea ticket.
+Parts A, C and D are built (T-223, T-225, T-224), and part B: sessions, chat, bar, capture and voice and Claude's tool calls (T-226), the board, views, pages and docs (T-227), and rails, longer work, card extras and the app (T-228). Nodus counts which of its features get used, so we can see what people rely on and what hardly anyone touches, without sending anything anyone typed, said or made. Counts go to PostHog's EU cloud. A PostHog dashboard and a **Feature usage** view on the board read them, and a feature hardly anyone tries becomes an idea ticket.
 
 Counting is on by default. A note in the corner of the board says so the first time, with **Turn off** right there, and nothing leaves the machine before that note has been on screen. Settings › Privacy has the switch, `DO_NOT_TRACK` turns it off, and so does every build that isn't a release.
 
@@ -104,7 +104,7 @@ Paths in part B are relative to `crates/nodus-ui/src` unless they name a crate. 
 - **USAGE-050** `feature_used` is recorded when you or Claude use a feature. Its properties, besides USAGE-013's: `feature` (one of the values below), `via` (USAGE-052), `by`, `board` and, for some features, `kind`. A feature without a `kind` leaves it out.
 - **USAGE-051** `by` is `you` for everything the app's UI does and for the user's own schedules (`via: schedule`), and `claude` for a session's tool call (USAGE-170). `board` is `server` when the action is on a server project's board (its project has a `server`, `Project::server`, so the core routes it there), and `laptop` otherwise, including actions on no board (Settings, the capture panel). In `nodus-ui` one helper, `usage.rs` `used`, records with `by: you` and works `board` out from the project (`AppState::used` from the board on show); a terminal, which knows its session and not its project, asks whether the session runs on a server (`SessionsApi::on_server`) and records through `used_on`.
 - **USAGE-052** `via` says where it was used from:
-  - `button`: a button on the board or in a window (`New session`, the call's `Join`);
+  - `button`: a button on the board or in a window (`New session`, the call's `Join`, an arrow's `moves` chip, Restart to Update);
   - `shortcut`: a keyboard shortcut, or a double-click on the empty board;
   - `menu`: a context menu, a card's or rail's menu, or the app's menu bar, its keys too (⌘N, ⌘T, ⇧⌘F reach the app the same way a click on the menu does, so they can't be told apart);
   - `ring`: the board ring (long press);
@@ -117,15 +117,15 @@ Paths in part B are relative to `crates/nodus-ui/src` unless they name a crate. 
   - `drag`: dragging onto the archive;
   - `terminal`: a terminal;
   - `capture`: the floating capture panel;
-  - `panel`: the capture panel's Send, or a Settings pane;
+  - `panel`: the capture panel's Send, a Settings pane, or the server dialog;
   - `card`: a card's own controls (an expanded card's header, a ticket's chip or card, a tile, a session card's buttons);
   - `field`: a rail's field (the add bar under a rail, or the empty lane's field);
   - `selection`: the selection bar;
   - `dock`: the board's dock: its drawing tools (INKUI-001), and the note pad (BOARD-069);
-  - `edge`: a shape's edge dots;
+  - `edge`: a shape's edge dots, or a rail's port;
   - `paste`: pasting onto the board;
   - `picker`: the file picker;
-  - `drop`: files dropped from the OS;
+  - `drop`: files or folders dropped from the OS;
   - `lane`: a guess picked in an empty rail's lane;
   - `arrow`: a rail's right port (`Next after`);
   - `note`: notes dropped on a rail;
@@ -133,7 +133,7 @@ Paths in part B are relative to `crates/nodus-ui/src` unless they name a crate. 
   - `brain`: a rail's brain;
   - `schedule`: a schedule that ran in the app's core (`nodus-core` `schedules.rs` `run_due_goals`, `run_due_schedules`);
   - `auto`: the app by itself (What's new at launch, an update installed as the app quits);
-  - `title_bar`: the session window's title bar.
+  - `title_bar`: the title bar's Changes.
 - **USAGE-053** Never in `BoardApi::save_*` (`nodus-core` `board.rs`): drags, edits and undo call those too. Each event fires where the user's action is decided, as the entries below say, once per action. A feature that only succeeds later (a problem report sent, a server connected, a phone paired) is recorded once it has.
 
 ### Sessions and chat
@@ -185,36 +185,36 @@ Paths in part B are relative to `crates/nodus-ui/src` unless they name a crate. 
 
 ### Rails and longer work
 
-- **USAGE-120** `rail_new`, via `menu`, `grid` or `tool`. You: `board/rails.rs` `new_rail`. Claude: `create_rail`.
-- **USAGE-121** `rail_draft`, via `lane`, `arrow` or `field`: `board/rail_lane.rs` `set_rail_up`, the via from its caller: `pick_guess` (`lane`), the lane's field (`field`), `board/rail_grow.rs`'s `Next after` menu, a guess or `Describe it…` (`arrow`).
-- **USAGE-122** `ticket_add`, via `field`, `card`, `note`, `session`, `tool` or `brain`. You: `board/rails.rs` `draft_ticket` (the add bar, `field`), `add_drafted_ticket` (a ticket card's `Add ticket`, after a draft that couldn't go on or from `New ticket here…`, `card`), `notes_to_rail` (`note`), `put_on_rail` (`session`). Claude: `add_tickets` and `create_ticket` (`tool`, or `brain` from a rail's brain), and the brain's `split_ticket` (`brain`).
-- **USAGE-123** `ticket_play`, via `card`: `board/rails.rs` `start_ticket_here`.
-- **USAGE-124** `ticket_retry`, via `card` or `tool`. You: `board/rails.rs` `retry_ticket`. Claude: a brain's `retry_ticket`.
-- **USAGE-125** `ticket_mark_done`, via `card` or `tool`. You: `board/rails.rs` `mark_ticket_done`. Claude: `mark_ticket_done`.
-- **USAGE-126** `rail_arrow`, via `dock` or `menu`, kind `move` or `copy`: an arrow drawn between rails with the dock's arrow tool, and `board/rails.rs` `switch_transfer` (`menu`).
-- **USAGE-127** `rail_setting`, via `menu`, kind `pace`, `mode`, `brain`, `pause`, `clear`, `delete` or `checks`: `board/rails.rs`'s menus (`pace_items`, `set_rail_mode`, `brain_items`, `pause_rail`, `clear_rail`, `delete_rail`), and `board/rail_checks.rs` (`checks`).
-- **USAGE-128** `coordinator_new`, via `grid`: `board/coordinator.rs` `create_coordinator`.
+- **USAGE-120** `rail_new`, via `menu`, `grid` or `tool`. You: `board/rails.rs` `new_rail`, once the rail is made, the via from its caller: the board menu's New rail here (`board/menus.rs`, `menu`) or the New grid's Rail (`board/mod.rs` `Make`, `grid`). Claude: `create_rail`.
+- **USAGE-121** `rail_draft`, via `lane`, `arrow` or `field`: `board/rail_lane.rs` `set_rail_up`, as Claude starts setting the rail up, the via from its caller: `pick_guess` (`lane`), the lane's field (`field`), `board/rail_grow.rs` `rail_grown` after the `Next after` menu's guess or `Describe it…` (`arrow`). `Empty rail` drafts nothing.
+- **USAGE-122** `ticket_add`, via `field`, `card`, `note`, `session`, `tool` or `brain`. You: `board/rails.rs`, once each is on the board: `draft_ticket` (the add bar, `field`), `add_drafted_ticket` (a ticket card's `Add ticket`, after a draft that couldn't go on or from `New ticket here…`, `card`), `notes_to_rail` (`note`, once a drop), `put_on_rail` (`session`). Claude: `add_tickets` and `create_ticket` (`tool`, or `brain` from a rail's brain), and the brain's `split_ticket` (`brain`).
+- **USAGE-123** `ticket_play`, via `card` or `menu`: `board/rails.rs` `start_ticket_here`, once its session has started, the via from its caller: a loose ticket's ▶ (`board/cards/ticket.rs`, `card`) or its menu's `Start session` (`menu`).
+- **USAGE-124** `ticket_retry`, via `menu` or `tool`. You: `board/rails.rs` `retry_ticket`, from a ticket's menu (`Retry`, and `Retry with a note…`'s dialog), once the core has it. Claude: a brain's `retry_ticket`.
+- **USAGE-125** `ticket_mark_done`, via `menu` or `tool`. You: `board/rails.rs` `mark_ticket_done`, from a ticket's menu, once the core has it. Claude: `mark_ticket_done`.
+- **USAGE-126** `rail_arrow`, via `dock`, `shortcut`, `edge`, `button` or `menu`, kind `move` or `copy`. A new arrow from a rail to a rail, where `board/overlays/ink/input.rs` `ink_mouse_up` ends its link gesture, as `move` (the transfer a new one gets, RAIL-102), with the via `link_add` takes for it (the Arrow tool's `dock`, or `shortcut` when it was taken up with its key, A; a rail's port's `edge`); it's a `link_add` too. A transfer switched, as the kind it now is, in `board/rails.rs` `set_transfer`: an arrow's chip (`switch_transfer`, `button`) and `Moves` or `Copies` in a rail's sentence (`board/rail_sentence.rs` `arrow_items`, `menu`).
+- **USAGE-127** `rail_setting`, via `menu`, kind `pace`, `mode`, `brain`, `pause`, `clear`, `delete` or `checks`: `board/rails.rs`'s menus, by what changed (`setting_kind`): a pace (`pace_items`, `pace`); who works its tickets (`pace_items`, `mode`); `Give it a brain` and `Make it simple` (`set_rail_mode`, `brain`); `Pause` and `Go on` (`pause_rail`, `pause`); `Clear finished` (`clear_rail`, `clear`); `Delete rail…` once it's answered yes (`delete_rail`, `delete`); and its checks, ticked, allowed or taken away (`board/rail_checks.rs` `set_checks`), or asked of Claude (`run_checks_work`, as it starts), as `checks`. Renaming it, `What it does…` and `Open its brain` aren't settings.
+- **USAGE-128** `coordinator_new`, via `grid`: `board/coordinator.rs` `create_coordinator`, once it has started, from the New grid's `Coordinator…`.
 - **USAGE-129** `coordinator_message`, via `tool`: a coordinator's `message_session`.
-- **USAGE-130** `consultant_new`, via `grid`: `board/consultants.rs` `create_consultant`.
-- **USAGE-131** `consultant_ask`, via `card`: `board/consultants.rs` `ask_consultant`.
-- **USAGE-132** `consultant_review`, via `card`: `board/consultants.rs` `review_consultant_line`.
-- **USAGE-133** `goal_new`, via `menu`, `grid` or `card`: `board/goals.rs` `create_goal`.
-- **USAGE-134** `goal_check_in`, via `card` or `schedule`: `board/goals.rs` `check_in_goal`, and `nodus-core` `schedules.rs` `run_due_goals`.
-- **USAGE-135** `automation_new`, via `menu` or `grid`: `board/tiles.rs` `new_automation`.
-- **USAGE-136** `automation_run`, via `card` or `schedule`: `board/commands.rs` `run_action`, and `nodus-core` `schedules.rs` `run_due_schedules`.
+- **USAGE-130** `consultant_new`, via `grid`: `board/consultants.rs` `create_consultant`, once it's made, from the New grid's `Consultant…`.
+- **USAGE-131** `consultant_ask`, via `card` or `menu`: `board/consultants.rs` `ask_consultant`, once its chat has started, the via from its caller: the card's Ask (`board/nodes.rs`, `card`) or its menu's `Ask …` (`menu`).
+- **USAGE-132** `consultant_review`, via `card`: `board/consultants.rs` `review_consultant_line`, once the core has the review.
+- **USAGE-133** `goal_new`, via `menu` or `grid`: `board/goals.rs` `create_goal`, once it's made, the via its New goal dialog was opened with (`GoalAsk::via`): the board menu's New goal here and a card's `Make this a goal…` (`menu`), and the New grid's Goal… (`grid`).
+- **USAGE-134** `goal_check_in`, via `menu` or `schedule`: `board/goals.rs` `check_in_goal`, from a goal's menu (`Check in now`, `menu`), once the core has checked in; and `nodus-core` `schedules.rs` `run_due_goals`, for each check-in that went (not one that paused the goal after its most check-ins).
+- **USAGE-135** `automation_new`, via `menu` or `grid`: once the action dialog saves a new automation (`actions/dialog.rs` `submit`), opened by `board/tiles.rs` `new_automation` from the board menu's New automation here (`menu`, its tile at the spot) or the New grid's Automation… (`grid`).
+- **USAGE-136** `automation_run`, via `menu` or `schedule`: `board/commands.rs` `run_action`, once the run has started, from a tile's `Run now` (`board/tiles.rs`, `menu`); and `nodus-core` `schedules.rs` `run_due_schedules`, for each run that started. The actions rail's buttons run actions too, which is `session_new` (USAGE-060), not this.
 
 ### Card extras and the app
 
-- **USAGE-150** `drawer_open`, via `card`: a card's drawer pinned open with a click (`board/cards/drawer.rs`, DRAWER-037), not opened by the pointer passing over it.
-- **USAGE-151** `changes_open`, via `card` or `title_bar`: `board/cards/install.rs` `open_changes` (`card`) and `git/mod.rs` `open_diff` (`title_bar`).
-- **USAGE-152** `whats_new`, via `auto` or `menu`: `shell/whats_new/mod.rs` `show_whats_new`, `auto` from `ask_whats_new` at launch.
-- **USAGE-153** `problem_report`, via `menu`: `feedback/mod.rs` `post`, once the report has been sent.
-- **USAGE-154** `settings_change`, via `panel`, kind `appearance`, `board`, `capture_voice`, `notifications`, `updates`, `servers` or `privacy` (the Settings section it was changed in): `settings/mod.rs` → `state.rs` `update_settings`. Turning counting off sends nothing (USAGE-009), so `privacy` is only ever turning it on.
-- **USAGE-155** `project_add`, via `menu` or `tool`, kind `laptop`, `server` or `github`. You: `state.rs` `add_project` (`laptop`), and in `servers/mod.rs` `toggle` linking a project to a server (`server`) and `add_repo` (`github`). Claude: `create_project` (`laptop`).
+- **USAGE-150** `drawer_open`, via `card`: a card's drawer pinned open with a click on its lip (`board/cards/drawer.rs`, DRAWER-037), not opened by the pointer passing over it.
+- **USAGE-151** `changes_open`, via `card` or `title_bar`: `git/mod.rs` `open_diff_for`, the via from its caller: a session card's files button (`board/cards/install.rs` `open_changes`, `card`) or the title bar's Changes (`open_diff`, `title_bar`).
+- **USAGE-152** `whats_new`, via `auto`: `shell/whats_new/mod.rs` `show_whats_new`, when it has slides to show, from `ask_whats_new` at launch. Nothing else opens it.
+- **USAGE-153** `problem_report`, via `menu`: `feedback/mod.rs` `sent`, once the report has been sent, from the dialog the app menu's Report a Problem… opens.
+- **USAGE-154** `settings_change`, via `panel`, kind `appearance`, `capture_voice`, `notifications`, `updates`, `servers` or `privacy` (the Settings section it was changed in, `Section::usage_kind`): `settings/mod.rs` → `state.rs` `change_settings`, once the core has the change. Turning counting off sends nothing (USAGE-009), so `privacy` is only ever turning it on. Phones changes no settings, and settings changed elsewhere (the title bar's Focus switch, the bar's model chip, the note's Turn off) go through `update_settings`, which isn't counted.
+- **USAGE-155** `project_add`, via `button`, `menu`, `drop`, `panel` or `tool`, kind `laptop`, `server` or `github`. You: `state.rs` `add_project` once it's added (`laptop`), the via from its caller: the title bar's New Project, the projects' Choose Folder… and the project rail's + (`button`), the app menu's New Project (`menu`), and folders dropped on the projects (`drop`); and in the server dialog (`panel`), once each is done, `servers/mod.rs` `toggle` linking a project to a server (`server`) and `add_repo` (`github`). Claude: `create_project` (`laptop`).
 - **USAGE-156** `server_connect`, via `panel`: once a server has been added, in `servers/mod.rs` `connect`, or signed in to, in `servers/connect.rs` `signed_in`.
-- **USAGE-157** `call_join`, via `button`: `board/presence.rs` `join_call`.
+- **USAGE-157** `call_join`, via `button`: `board/presence.rs` `join_call`, once the call is joined.
 - **USAGE-158** `phone_pair`, via `panel`: the Mac's side, once a phone has paired: `settings/phones.rs` `refresh`, when a phone it didn't know shows up while its code is up.
-- **USAGE-159** `update_install`, via `button` or `auto`: `shell/core_shell.rs` `install_update` → `UpdatesApi::install`.
+- **USAGE-159** `update_install`, via `button` or `auto`: `shell/core_shell.rs` `install_update` → `UpdatesApi::install`, as Restart to Update is pressed in the title bar or Settings › Updates (`button`); and `nodus-core` `nodus.rs` `shutdown`, when the app quits into an update it downloaded by itself, not after Restart to Update (`Updater::installs_on_quit`, `auto`).
 
 ### Claude's tool calls
 
@@ -259,6 +259,7 @@ The plan's paths and names were checked against main on 2026-12-11. What moved o
 - `ink_draw` fires where a pen stroke ends, not in `ink_commit`, which erasing, moving and recolouring call too. `link_add` fires where the link gesture ends.
 - The capture panel's voice is `capture/panel.rs` `press_mic`, not `Mic::record`.
 - Found wiring T-227 (2026-12-12): the note pad (a click on its top sheet, or one dragged off) makes notes too, and counts as `dock`, as BOARD-069 makes the pad part of the dock. The Shape and Arrow tools have keys (R, A) as the Pen does (P), so `shape_add` and `link_add` take `shortcut` as `ink_draw` does, by how the tool was taken up. A link gesture starts with the Arrow tool or at a rail's port or an edge dot, not in `link_press`, which only takes a link's end elsewhere. A thing's menu groups and ungroups (`menu`), the New grid opens New doc (`grid`), and Speak here's bubble can make a view (`ring`). A selection ask's `answer` and `change` are only known once Claude has picked (`picked_ask`), so it's counted then. `add_shape` counts and `put_shape`, which pictures go up through, doesn't.
+- Found wiring T-228 (2026-12-13): a ticket's `Start session`, `Retry` and `Mark done` are in its menu, so `ticket_play` takes `menu` besides ▶'s `card`, and `ticket_retry` and `ticket_mark_done` take `menu` instead of `card`; a goal's `Check in now` and a tile's `Run now` are menu rows too (`menu`, not `card`), and nothing makes a goal from a card's own button (a card's `Make this a goal…` is its menu's). A consultant is asked from its menu as well as its button. Arrows between rails are drawn mostly from a rail's port (`edge`) or with the Arrow tool by its key (`shortcut`), and an arrow's chip is a `button`. `rail_setting`'s `mode` is who works the tickets and `brain` is `Give it a brain` and `Make it simple` (`set_rail_mode` sets a rail's `mode`, Simple or Brain). What's new has no menu row, so it's only `auto`; Settings has no Board section since T-261, so `settings_change` has no `board` kind. Projects are added from buttons and dropped folders as well as the app menu, and from the server dialog (`panel`). `automation_new` counts once the new automation is saved, not as its dialog opens.
 - Settings already has seven sections (Phones is the seventh, when shown), so Privacy goes after Servers and before Phones.
 - `app_daily`'s day counts need `usage.day`, besides the plan's `installId`, `noticeSeenAt` and `lastDaily`.
 - The note keeps its answer, `usage.noteClosedAt` (T-225), so one seen but not answered shows again at the next launch, as "It stays until Turn off or OK, across launches" says; `noticeSeenAt` only lets sending start.

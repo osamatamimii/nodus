@@ -345,8 +345,13 @@ impl Peers {
                 if peers.pressed.as_deref() == Some(project.as_str()) {
                     peers.pressed = None;
                 }
-                if let Err(err) = joined {
-                    peers.show_notice(project, err.message, cx);
+                match joined {
+                    // 29 USAGE-157: once it's joined.
+                    Ok(_) => {
+                        let (feature, via) = (crate::usage::Feature::CallJoin, crate::usage::Via::Button);
+                        crate::usage::used(&peers.nodus, Some(&project), feature, via, None);
+                    }
+                    Err(err) => peers.show_notice(project, err.message, cx),
                 }
                 cx.notify();
             });

@@ -10,6 +10,7 @@ use super::canvas::BoardCanvas;
 use super::layout::{NEW_CARD_SIZE, spot_for_new_session};
 use crate::components::context_menu::MenuItem;
 use crate::components::icon::Icon;
+use crate::usage::{Feature, Via};
 
 /// An item that runs a canvas command.
 fn item(
@@ -65,7 +66,7 @@ impl BoardCanvas {
     }
 
     /// COORD-012: starts the coordinator where a new session would go, then
-    /// opens it.
+    /// opens it; from the New grid (29 USAGE-128).
     pub(crate) fn create_coordinator(&mut self, prompt: &str, cx: &mut Context<'_, Self>) -> Task<Result<(), String>> {
         let dock = self.dock();
         let others = self.notes_in_the_way();
@@ -89,6 +90,7 @@ impl BoardCanvas {
                         c.state.update(cx, |s, cx| s.upsert_card(card, cx));
                         c.ensure_visible(spot, NEW_CARD_SIZE, cx);
                         c.state.update(cx, |s, cx| s.open_terminal(&id, cx));
+                        c.used(Feature::CoordinatorNew, Via::Grid, None, cx);
                     });
                     Ok(())
                 }

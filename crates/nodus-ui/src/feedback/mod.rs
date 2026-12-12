@@ -22,6 +22,7 @@ use nodus_feedback::{ClientInfo, MAX_SHOTS, Posted, PrepareError, Report, Scrub,
 use crate::components::text_field::new_input;
 use crate::platform::Platform;
 use crate::state::AppState;
+use crate::usage::{Feature, Via};
 
 /// A dropped file larger than this isn't read (RPT-012 shrinks what's
 /// read, but not without end).
@@ -255,6 +256,8 @@ impl ReportDialog {
             Ok(posted) => {
                 // RPT-006: the username is kept for next time (or forgotten).
                 self.nodus.feedback().remember_username(self.reporter.as_deref());
+                // 29 USAGE-153: once it's sent, from the app menu's dialog.
+                crate::usage::used(&self.nodus, None, Feature::ProblemReport, Via::Menu, None);
                 self.step = Step::Done(posted);
                 window.focus(&self.panel, cx);
             }

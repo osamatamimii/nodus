@@ -26,6 +26,7 @@ use crate::components::tween::enter;
 use crate::state::AppState;
 use crate::theme::tokens::*;
 use crate::theme::{self, fonts, motion};
+use crate::usage::{Feature, Via};
 
 use self::diff_modal::DiffModal;
 
@@ -381,15 +382,16 @@ impl GitModel {
 
 /// `openDiff`: every change.
 pub fn open_diff(state: &Entity<AppState>, cx: &mut App) {
-    open_diff_for(state, None, cx);
+    open_diff_for(state, None, Via::TitleBar, cx);
 }
 
 /// CARD-060: the Changes window, listing only the files a session changed
-/// (GIT-057), or every change.
-pub fn open_diff_for(state: &Entity<AppState>, session_id: Option<&str>, cx: &mut App) {
+/// (GIT-057), or every change; counted `via` its caller (29 USAGE-151).
+pub fn open_diff_for(state: &Entity<AppState>, session_id: Option<&str>, via: Via, cx: &mut App) {
     state.update(cx, |s, cx| {
         s.diff_open = true;
         s.diff_session = session_id.map(str::to_owned);
+        s.used(Feature::ChangesOpen, via, None);
         cx.notify();
     });
 }

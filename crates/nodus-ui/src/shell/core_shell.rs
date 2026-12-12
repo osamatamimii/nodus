@@ -188,6 +188,9 @@ fn mac_other_version() -> ReplaceChoice {
 /// UI-108, UI-149, UPD-078: Restart to Update. On Windows with sessions
 /// running, UPD-066's question comes first, on the main window.
 pub fn install_update(nodus: Nodus, cx: &mut App) {
+    // 29 USAGE-159: as it's pressed, before the app quits into it.
+    let (feature, via) = (crate::usage::Feature::UpdateInstall, crate::usage::Via::Button);
+    crate::usage::used(&nodus, None, feature, via, None);
     cx.spawn(async move |cx| {
         let RestartOutcome::Ask(question) = nodus.updates().install().await else {
             return;

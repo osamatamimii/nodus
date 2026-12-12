@@ -131,20 +131,20 @@ When you or Claude use a feature. The same values are counted at most once a min
 | `rail_new` | A rail | `menu`, `grid`, `tool` | |
 | `rail_draft` | A rail drafted from what it does | `lane`, `arrow`, `field` | |
 | `ticket_add` | A ticket added to a rail | `field`, `card`, `note`, `session`, `tool`, `brain` | |
-| `ticket_play` | A ticket started with ▶ | `card` | |
-| `ticket_retry` | A ticket tried again | `card`, `tool` | |
-| `ticket_mark_done` | A ticket marked done | `card`, `tool` | |
-| `rail_arrow` | An arrow between rails, or its transfer switched | `dock`, `menu` | `move`, `copy` |
+| `ticket_play` | A ticket started with ▶ or its menu | `card`, `menu` | |
+| `ticket_retry` | A ticket tried again | `menu`, `tool` | |
+| `ticket_mark_done` | A ticket marked done | `menu`, `tool` | |
+| `rail_arrow` | An arrow between rails, or its transfer switched | `dock`, `shortcut`, `edge`, `button`, `menu` | `move`, `copy` |
 | `rail_setting` | A rail's setting changed | `menu` | `pace`, `mode`, `brain`, `pause`, `clear`, `delete`, `checks` |
 | `coordinator_new` | A coordinator | `grid` | |
 | `coordinator_message` | A coordinator messaged a session | `tool` | |
 | `consultant_new` | A consultant | `grid` | |
-| `consultant_ask` | A consultant asked something | `card` | |
+| `consultant_ask` | A consultant asked something | `card`, `menu` | |
 | `consultant_review` | A consultant's answer accepted, corrected or skipped | `card` | |
-| `goal_new` | A goal | `menu`, `grid`, `card` | |
-| `goal_check_in` | A goal checked in on | `card`, `schedule` | |
+| `goal_new` | A goal | `menu`, `grid` | |
+| `goal_check_in` | A goal checked in on | `menu`, `schedule` | |
 | `automation_new` | A scheduled action | `menu`, `grid` | |
-| `automation_run` | A scheduled action run | `card`, `schedule` | |
+| `automation_run` | A scheduled action run | `menu`, `schedule` | |
 
 **Card extras and the app**
 
@@ -152,10 +152,10 @@ When you or Claude use a feature. The same values are counted at most once a min
 | --- | --- | --- | --- |
 | `drawer_open` | A card's drawer pinned open | `card` | |
 | `changes_open` | A session's changes opened | `card`, `title_bar` | |
-| `whats_new` | What's new shown | `auto`, `menu` | |
+| `whats_new` | What's new shown after an update | `auto` | |
 | `problem_report` | A problem reported, once it's sent | `menu` | |
-| `settings_change` | A setting changed, by its section in Settings | `panel` | `appearance`, `board`, `capture_voice`, `notifications`, `updates`, `servers`, `privacy` |
-| `project_add` | A project added: on this machine, on a server, or from GitHub | `menu`, `tool` | `laptop`, `server`, `github` |
+| `settings_change` | A setting changed, by its section in Settings | `panel` | `appearance`, `capture_voice`, `notifications`, `updates`, `servers`, `privacy` |
+| `project_add` | A project added: on this machine, on a server, or from GitHub | `button`, `menu`, `drop`, `panel`, `tool` | `laptop`, `server`, `github` |
 | `server_connect` | A Nodus server added or signed in to | `panel` | |
 | `call_join` | A board call joined | `button` | |
 | `phone_pair` | A phone paired | `panel` | |
@@ -167,7 +167,7 @@ Turning counting off sends nothing, so `settings_change` with `privacy` is only 
 
 `via` is one of these:
 
-- `button`: a button on the board or in a window
+- `button`: a button on the board or in a window, such as an arrow's chip or Restart to Update
 - `shortcut`: a keyboard shortcut, or a double-click on the empty board
 - `menu`: a context menu, a card's or rail's menu, or the app's menu (its shortcuts, such as ⌘N, too)
 - `ring`: the board ring (a long press)
@@ -180,15 +180,15 @@ Turning counting off sends nothing, so `settings_change` with `privacy` is only 
 - `drag`: dragging onto the archive
 - `terminal`: a terminal
 - `capture`: the floating capture panel
-- `panel`: the capture panel's Send, or a Settings pane
+- `panel`: the capture panel's Send, a Settings pane, or the server dialog
 - `card`: a card's own controls, such as a ticket's or a tile's
 - `field`: a rail's field, such as the add bar under it
 - `selection`: the selection bar
 - `dock`: the board's dock: its drawing tools, and the note pad
-- `edge`: a shape's edge dots
+- `edge`: a shape's edge dots, or a rail's port
 - `paste`: pasting onto the board
 - `picker`: the file picker
-- `drop`: files dropped from Finder or Explorer
+- `drop`: files or folders dropped from Finder or Explorer
 - `lane`: a guess picked in an empty rail's lane
 - `arrow`: a rail's right port (**Next after**)
 - `note`: notes dropped on a rail
@@ -196,4 +196,4 @@ Turning counting off sends nothing, so `settings_change` with `privacy` is only 
 - `brain`: a rail's brain
 - `schedule`: a schedule that ran in the app
 - `auto`: the app by itself, such as What's new at launch
-- `title_bar`: the session window's title bar
+- `title_bar`: the title bar's Changes
