@@ -183,7 +183,7 @@ It owns the native application menu on macOS, and the same menu as a popup from 
 - **PLAT-049** `New Session` sends `new-session`, `New Terminal` sends `new-terminal`, `New Project…` sends `new-project`, `Close` sends `close`, and `Search Sessions…` sends `search`. `Close` never closes the window. What each command does is the UI's business (08, 09).
 - **PLAT-050** `Star on GitHub` opens `https://github.com/saleem-hadad/nodus` in the default browser.
 - **PLAT-051** `Report a Problem…` sends `report-problem`, which opens the report dialog (13, RPT-001). Added after 1.0.2: 0.9.4's `Report a Bug…` opened `https://github.com/saleem-hadad/nodus/issues/new?body=<form-encoded body>` in the default browser, with the body in Data & formats › Bug-report URL.
-- **PLAT-052** `Focus Mode` is visible **and** enabled iff `settings.focusFeature`, so its shortcut can't fire while it is hidden. The separator below it is visible iff `settings.focusFeature`. The item is checked iff `settings.focusMode`. On click, the tick is first reset to the current `settings.focusMode` (undoing the toggle the click made), then `toggle-focus` is sent. The tick changes only when the UI saves the new setting (PLAT-053).
+- **PLAT-052** `Focus Mode` is always visible and enabled, with a separator below it (08 UI-299). The item is checked iff `settings.focusMode`. On click, the tick is first reset to the current `settings.focusMode` (undoing the toggle the click made), then `toggle-focus` is sent. The tick changes only when the UI saves the new setting (PLAT-053).
 - **PLAT-053** The Focus Mode visibility, enabled state and tick are re-synced from settings every time settings are applied (PLAT-066). The initial state comes from the loaded settings when the menu is built.
 - **PLAT-054** `Quit Nodus` (macOS) and `Exit` (Windows) quit normally (PLAT-032). `Quit and Stop Sessions` follows PLAT-034.
 - **PLAT-055** Off a Mac, Ctrl plus a letter belongs to a focused terminal. So `New Session`, `New Terminal`, `Close`, `Undo`, `Redo`, `Cut`, `Copy`, `Paste`, `Select All`, `Reload`, `Actual Size`, `Zoom In`, `Zoom Out` and `Minimize` show their shortcut but don't register it. The window takes Ctrl+N, Ctrl+T and Ctrl+W outside terminals (08, App.tsx), and text inputs and terminals do their own editing keys. Registered off a Mac: Ctrl+Shift+N, Ctrl+,, Ctrl+Shift+F (while offered), Ctrl+Shift+R, Ctrl+Shift+I and F11. On macOS every listed shortcut is registered except ⌘K.
@@ -236,7 +236,7 @@ It owns the native application menu on macOS, and the same menu as a popup from 
 
   The picker is window-modal (a sheet on macOS) when the main window exists, and app-modal otherwise. Cancel or no selection resolves `null`. Otherwise, and when a path was given, the result is `addProject(path).project`.
 - **PLAT-069** `addProject(folder, name?)` resolves `real = realpath(folder)`, using Node's `fs.realpathSync` semantics (Rust mapping, risk R2). If that fails it throws `Folder not found: <folder>` (the input as given). If `real` is not a directory it throws `Not a folder: <real>`.
-- **PLAT-070** "Focusing" means `settings.focusFeature && settings.focusMode && some project has focused == true && archived != true` (the same as `isFocusing` in the renderer's focus.ts).
+- **PLAT-070** "Focusing" means `settings.focusMode && some project has focused == true && archived != true` (the same as `isFocusing` in the renderer's focus.ts).
 - **PLAT-071** An existing project is the first one, in stored order, where `realpath(p.repoPath)` equals `real`. If realpath of the stored path fails, the stored string is compared as is.
   - If it is archived, or focusing is on and it isn't focused: `archived` is removed, `focused = true` is set when focusing, and a save is scheduled.
   - It is returned with `added: false`, and the IPC call returns that project.
@@ -453,10 +453,10 @@ Top level (`State`):
 | `notify` | bool | `true` | notifications while in the background (02) |
 | `dockBadge` | bool | `true` | waiting count on the Dock icon (02) |
 | `pinProjectRail` | bool | `false` | keep the project rail out beside the board (08) |
-| `focusFeature` | bool | `false` | offer focus mode (switch, menu item, Add to Focus) |
+| `focusFeature` | bool | `false` | offered focus mode until 1.0.63; now read nowhere, focus is always offered (08 UI-299) |
 | `focusMode` | bool | `false` | the Focus switch: only focused projects show |
 | `capture` | bool | `true` | double-tap Shift opens floating capture (07) |
-| `wheelZoom` | bool | `true` | a mouse's wheel zooms the board (09, BOARD-179); added after 1.0.7 |
+| `wheelZoom` | bool | `true` | made a mouse's wheel zoom the board from 1.0.7 until 1.0.63; now read nowhere, the wheel always pans (09, BOARD-179) |
 | `remoteControl` | bool | `false` | start the app's Claude sessions with Claude Code's Remote Control, to answer them from the Claude app (03, SESS-216); added after 1.0.22 |
 | `countUsage` | bool | `true` | count which features get used (29 USAGE-002); added after 1.0.63, written only when `false` |
 

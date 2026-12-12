@@ -302,7 +302,6 @@ impl ProjectRail {
         if unfocused {
             folder = folder.saturate(0.4);
         }
-        let focus_feature = self.state.read(cx).focus_feature();
         let server = ServerBadge::of(project, self.state.read(cx));
         let state = self.state.clone();
         let open_id = project.id.clone();
@@ -376,12 +375,10 @@ impl ProjectRail {
                     state.update(cx, |s, cx| s.navigate(Route::Board(id), cx));
                 }
             })
-            .when(focus_feature, |d| {
-                d.on_mouse_down(MouseButton::Right, move |e, _, cx| {
-                    cx.stop_propagation();
-                    let project = menu_project.clone();
-                    rail_for_menu.update(cx, |r, cx| r.open_menu(&project, e.position, cx));
-                })
+            .on_mouse_down(MouseButton::Right, move |e, _, cx| {
+                cx.stop_propagation();
+                let project = menu_project.clone();
+                rail_for_menu.update(cx, |r, cx| r.open_menu(&project, e.position, cx));
             })
             .when(active, |d| {
                 d.child(

@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use nodus_domain::focus::is_focusing;
+use nodus_domain::focus::{focus_mode_on, is_focusing};
 use nodus_domain::{
     BoardSnapshot, CreatedBy, Event, Project, ProjectStats, QueuedPrompt, ServerInfo, ServerState, SessionKind,
     SessionStatus,
@@ -217,10 +217,7 @@ impl ServersApi<'_> {
             .ok_or_else(|| CommandError::new(CHANNEL, format!("Unknown project {project_id}")))?;
         let now = now_ms();
         let project = self.nodus.inner.store.update(|state| {
-            let focusing = is_focusing(
-                &state.projects,
-                state.settings.focus_feature && state.settings.focus_mode,
-            );
+            let focusing = is_focusing(&state.projects, focus_mode_on(Some(&state.settings)));
             if let Some(known) = state.projects.iter_mut().find(|p| p.id == project_id) {
                 if known.server.as_deref() != Some(server_id) {
                     return Err(CommandError::new(CHANNEL, "That project is already in the grid"));

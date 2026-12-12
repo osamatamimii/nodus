@@ -58,9 +58,6 @@ mod tiles;
 pub mod units;
 pub mod viewport;
 
-// For the Mac's scroll monitor (`mac::watch_scroll_devices`).
-#[cfg(target_os = "macos")]
-pub(crate) use input::saw_scroll;
 // The minimap's height, which the note about counting sits above (29 USAGE-190).
 pub(crate) use hud::MINIMAP_H;
 

@@ -28,15 +28,17 @@ pub struct AppSettings {
     pub dock_badge: bool,
     /// Keep the project rail out beside the board, instead of sliding it in from the window's left edge.
     pub pin_project_rail: bool,
-    /// Offers focus mode: the title bar's Focus switch, and Add to Focus on projects. Off, none of it shows.
+    /// Once offered focus mode. Focus is always offered now (UI-299), so
+    /// this is read nowhere, only written back as it was read.
     pub focus_feature: bool,
     /// The title bar's Focus switch: show only the projects in focus, in the grid and the rail.
     pub focus_mode: bool,
     /// Double-tapping Shift in any app opens the floating capture panel.
     pub capture: bool,
-    /// A mouse's wheel zooms the board; a trackpad's scroll still pans.
-    /// Added after 1.0.7 and written only when off, so a file that never
-    /// turned it off is written back as it was read.
+    /// Once made a mouse's wheel zoom the board (added after 1.0.7). The
+    /// wheel always pans now (BOARD-179), so this is read nowhere. Written
+    /// only when off, so a file that never turned it off is written back as
+    /// it was read.
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub wheel_zoom: bool,
     /// Start Claude sessions with Claude Code's Remote Control, so the user

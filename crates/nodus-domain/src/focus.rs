@@ -6,10 +6,10 @@
 
 use crate::{AppSettings, Project, ProjectStats};
 
-/// Whether focus mode is on: offered in Settings, and switched on in the
-/// title bar (UI-296). Settings not loaded yet count as off.
+/// Whether focus mode is on: switched on in the title bar (UI-296), whatever
+/// an older Settings' `focusFeature` says. Settings not loaded yet count as off.
 pub fn focus_mode_on(settings: Option<&AppSettings>) -> bool {
-    settings.is_some_and(|s| s.focus_feature && s.focus_mode)
+    settings.is_some_and(|s| s.focus_mode)
 }
 
 /// Whether focus mode is narrowing the project lists: it's on, and some
@@ -73,15 +73,15 @@ mod tests {
     }
 
     #[test]
-    fn focus_mode_on_is_on_only_while_focus_is_offered_in_settings_and_switched_on() {
+    fn focus_mode_on_is_on_only_while_switched_on() {
         assert!(focus_mode_on(Some(&settings(true, true))));
         assert!(!focus_mode_on(Some(&settings(true, false))));
         assert!(!focus_mode_on(None));
     }
 
     #[test]
-    fn focus_mode_on_stays_off_while_focus_is_turned_off_in_settings_whatever_the_switch_says() {
-        assert!(!focus_mode_on(Some(&settings(false, true))));
+    fn focus_mode_on_ignores_an_old_focus_feature_off() {
+        assert!(focus_mode_on(Some(&settings(false, true))));
     }
 
     #[test]

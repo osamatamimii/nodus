@@ -869,12 +869,10 @@ impl AppState {
         .detach();
     }
 
-    /// UI-047, UI-294: flips focus mode, only while it's offered; counted
-    /// `via` where it was asked (29 USAGE-071).
+    /// UI-047, UI-294: flips focus mode; counted `via` where it was asked
+    /// (29 USAGE-071).
     pub fn toggle_focus_mode(&mut self, via: crate::usage::Via, cx: &mut Context<'_, Self>) {
-        if let Some(settings) = &self.settings
-            && settings.focus_feature
-        {
+        if let Some(settings) = &self.settings {
             self.used(crate::usage::Feature::FocusMode, via, None);
             let focus_mode = !settings.focus_mode;
             self.update_settings(
@@ -897,17 +895,8 @@ impl AppState {
         is_focusing(&self.projects, self.focus_mode())
     }
 
-    pub fn focus_feature(&self) -> bool {
-        self.settings.as_ref().is_some_and(|s| s.focus_feature)
-    }
-
     pub fn pin_rail(&self) -> bool {
         self.settings.as_ref().is_some_and(|s| s.pin_project_rail)
-    }
-
-    /// A mouse's wheel zooms the board (on until the settings say otherwise).
-    pub fn wheel_zoom(&self) -> bool {
-        self.settings.as_ref().is_none_or(|s| s.wheel_zoom)
     }
 
     /// The board's project for the title bar: the loaded board's, else the

@@ -471,7 +471,7 @@ fn replay_wheel(w: &PageWheel, origin: gpui::Point<Pixels>, zoom: f32, cx: &mut 
         touch_phase: TouchPhase::Moved,
         source: Default::default(),
     };
-    board.update(cx, |c, cx| c.page_wheel(&e, cx));
+    board.update(cx, |c, cx| c.wheel(&e, cx));
 }
 
 /// Posts an event to one frame (VIEW-170's `ticketlift`).

@@ -180,7 +180,7 @@ When the run's turn ends, the session goes, its transcript is hidden like a remo
 
 ## Focus
 
-Focus is off until you turn on **Focus mode** in Settings, and until then nothing of it shows. Turned on, it adds a **Focus** switch to the title bar and **Add to Focus** to a project's right-click menu, in the grid and on the rail.
+Focus lives in the **Focus** switch in the title bar and **Add to Focus** in a project's right-click menu, in the grid and on the rail.
 
 When only a few projects matter this week, put them in focus with **Add to Focus**. A small target marks each one in the grid. Then flip the title bar's **Focus** switch (or press ⌘⇧F, **View › Focus Mode**), and the grid and the board's rail show only the projects in focus. Nothing is archived or regrouped, and flipping it back shows everything again.
 
@@ -272,7 +272,7 @@ On the server, two Unix users split the work. `nodus` runs `nodus serve` and kee
 | | Rename a view · delete it | Double-click its name · click its name, then ⌫ (asks first) |
 | | Fan out a card's agents | Point at the deck under it · click to pin |
 | | Zoom to fit | ⇧1 · the zoom pill's fit button |
-| | Pan · zoom | Two-finger scroll, Space-drag or middle-drag · pinch, or the mouse wheel (⇧ or ⌘ with the wheel pans; Settings › Board turns this off) |
+| | Pan · zoom | Two-finger scroll, Space-drag or middle-drag · pinch, or ⌘ with the mouse wheel; the mouse wheel alone pans |
 | Terminal | Newline in Claude's prompt | ⇧Enter |
 | | Clear · copy · select all | ⌘K · ⌘C · ⌘A |
 | New session from context | Start | ⌘Enter |

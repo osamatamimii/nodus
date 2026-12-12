@@ -425,7 +425,6 @@ impl ProjectsView {
         let view = cx.entity();
         let state = self.state.clone();
         let platform = Platform::CURRENT;
-        let focus_feature = state.read(cx).focus_feature();
         let archived = project.archived == Some(true);
         let id = project.id.clone();
         let mut items = Vec::new();
@@ -449,7 +448,7 @@ impl ProjectsView {
                 .hint(keys("↩")),
             );
         }
-        if !archived && focus_feature {
+        if !archived {
             let focused = project.focused == Some(true);
             let state = state.clone();
             let id = id.clone();
@@ -643,7 +642,6 @@ impl ProjectsView {
         let s = self.state.read(cx);
         let selected = s.selected_id.as_deref() == Some(project.id.as_str());
         let stats = s.stats.get(&project.id).copied();
-        let focus_feature = s.focus_feature();
         // SRV-162: a server project's badge names its server.
         let server = ServerBadge::of(project, s);
         let id = SharedString::from(format!("folder-{}", project.id));
@@ -686,7 +684,7 @@ impl ProjectsView {
             project,
             stats: stats.as_ref(),
             selected,
-            focused: focus_feature && project.focused == Some(true) && project.archived != Some(true),
+            focused: project.focused == Some(true) && project.archived != Some(true),
             dimmed: lists.focusing && project.focused != Some(true),
             rename,
             pop,

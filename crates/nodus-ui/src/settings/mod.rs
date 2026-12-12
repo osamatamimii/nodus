@@ -1,7 +1,7 @@
 //! The Settings dialog (`SettingsDialog.tsx`, `SettingsDialog.css`;
-//! UI-116…UI-152): a sidebar of sections (Appearance, Board, Capture &
-//! Voice, Notifications, Updates, Servers, Privacy, and Phones on a Mac)
-//! beside the one on show.
+//! UI-116…UI-152): a sidebar of sections (Appearance, Capture & Voice,
+//! Notifications, Updates, Servers, Privacy, and Phones on a Mac) beside the
+//! one on show.
 //!
 //! The voice key (05) and the update status (06) come from the core; the
 //! capture shortcut state (07) comes with the capture panel track, and until
@@ -69,7 +69,6 @@ const HEADER_H: f32 = 54.;
 pub enum Section {
     #[default]
     Appearance,
-    Board,
     CaptureVoice,
     Notifications,
     Updates,
@@ -82,9 +81,8 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 7] = [
         Self::Appearance,
-        Self::Board,
         Self::CaptureVoice,
         Self::Notifications,
         Self::Updates,
@@ -100,13 +98,12 @@ impl Section {
         let phones = crate::phones::offered();
         #[cfg(not(target_os = "macos"))]
         let phones = false;
-        if phones { &Self::ALL } else { &Self::ALL[..7] }
+        if phones { &Self::ALL } else { &Self::ALL[..6] }
     }
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Appearance => "Appearance",
-            Self::Board => "Board",
             Self::CaptureVoice => "Capture & Voice",
             Self::Notifications => "Notifications",
             Self::Updates => "Updates",
@@ -119,7 +116,6 @@ impl Section {
     fn icon(self) -> Icon {
         match self {
             Self::Appearance => Icon::SunMoon,
-            Self::Board => Icon::LayoutDashboard,
             Self::CaptureVoice => Icon::Mic,
             Self::Notifications => Icon::Bell,
             Self::Updates => Icon::Download,
@@ -188,8 +184,6 @@ struct Stops {
     close: FocusHandle,
     tile: FocusHandle,
     pin: FocusHandle,
-    wheel: FocusHandle,
-    focus: FocusHandle,
     capture: FocusHandle,
     notify: FocusHandle,
     dock: FocusHandle,
@@ -278,8 +272,6 @@ impl SettingsDialog {
             close: cx.focus_handle(),
             tile: cx.focus_handle(),
             pin: cx.focus_handle(),
-            wheel: cx.focus_handle(),
-            focus: cx.focus_handle(),
             capture: cx.focus_handle(),
             notify: cx.focus_handle(),
             dock: cx.focus_handle(),
@@ -406,7 +398,6 @@ impl SettingsDialog {
         let mut stops = vec![self.stops.nav.clone(), self.stops.close.clone()];
         match section {
             Section::Appearance if loaded => stops.extend([self.stops.tile.clone(), self.stops.pin.clone()]),
-            Section::Board if loaded => stops.extend([self.stops.wheel.clone(), self.stops.focus.clone()]),
             Section::CaptureVoice => {
                 if loaded {
                     stops.push(self.stops.capture.clone());
@@ -530,7 +521,6 @@ impl Render for SettingsDialog {
 
         let body: Vec<AnyElement> = match section {
             Section::Appearance => self.appearance(&s, &ctx, window, cx),
-            Section::Board => self.board(&s, &ctx),
             Section::CaptureVoice => self.capture_voice(&s, &ctx, &key_value, key_blank, window, cx),
             Section::Notifications => self.notifications(&s, &ctx),
             Section::Updates => self.updates(&s, &ctx, update_status.as_ref(), window, cx),
@@ -855,53 +845,6 @@ impl SettingsDialog {
                 ],
                 false,
                 t,
-            )
-            .into_any_element(),
-        ]
-    }
-
-    /// Board: the mouse wheel (UI-306, BOARD-179) and Focus (UI-130).
-    fn board(&self, s: &AppSettings, ctx: &Ctx) -> Vec<AnyElement> {
-        let keys = if Platform::CURRENT.is_mac() {
-            "⇧ or ⌘"
-        } else {
-            "Shift or Ctrl"
-        };
-        vec![
-            group(
-                None,
-                vec![
-                    switch_row(
-                        "wheel-zoom",
-                        "Zoom with the mouse wheel",
-                        Some(format!(
-                            "Hold {keys} while scrolling to pan instead. A trackpad still pans with two fingers and zooms with a pinch."
-                        )),
-                        s.wheel_zoom,
-                        &self.stops.wheel,
-                        |v| SettingsPatch {
-                            wheel_zoom: Some(v),
-                            ..SettingsPatch::default()
-                        },
-                        ctx,
-                    )
-                    .into_any_element(),
-                    switch_row(
-                        "focus-feature",
-                        "Focus mode",
-                        Some("Adds a Focus switch to the title bar that shows only the projects in focus. Right-click a project and choose Add to Focus.".into()),
-                        s.focus_feature,
-                        &self.stops.focus,
-                        |v| SettingsPatch {
-                            focus_feature: Some(v),
-                            ..SettingsPatch::default()
-                        },
-                        ctx,
-                    )
-                    .into_any_element(),
-                ],
-                true,
-                ctx.t,
             )
             .into_any_element(),
         ]
@@ -1774,13 +1717,12 @@ mod tests {
     fn steps_through_the_sections_stopping_at_the_ends() {
         assert_eq!(Section::default(), Section::Appearance);
         assert_eq!(Section::Appearance.step(-1), Section::Appearance);
-        assert_eq!(Section::Appearance.step(1), Section::Board);
-        assert_eq!(Section::Board.step(1), Section::CaptureVoice);
+        assert_eq!(Section::Appearance.step(1), Section::CaptureVoice);
         assert_eq!(Section::Updates.step(-1), Section::Notifications);
         assert_eq!(Section::Updates.step(1), Section::Servers);
-        // 29 USAGE-200: Privacy is the seventh, after Servers.
+        // 29 USAGE-200: Privacy is the sixth, after Servers.
         assert_eq!(Section::Servers.step(1), Section::Privacy);
-        assert_eq!(Section::shown()[6], Section::Privacy);
+        assert_eq!(Section::shown()[5], Section::Privacy);
         assert_eq!(Section::Privacy.label(), "Privacy");
         // 27 MOB-050: Phones comes after Privacy, where it's shown.
         if Section::shown().contains(&Section::Phones) {
@@ -1800,7 +1742,7 @@ mod tests {
         assert!(crate::phones::offered());
         assert_eq!(Section::shown(), &Section::ALL);
         assert_eq!(
-            Section::shown()[5..],
+            Section::shown()[4..],
             [Section::Servers, Section::Privacy, Section::Phones]
         );
         assert_eq!(Section::Servers.step(1), Section::Privacy);

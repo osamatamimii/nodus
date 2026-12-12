@@ -25,7 +25,6 @@ pub fn title_bar(state: &Entity<AppState>, actions: Vec<AnyElement>, window: &mu
     let s = state.read(cx);
     let route = s.route.clone();
     let project = s.route_project().cloned();
-    let focus_feature = s.focus_feature();
     let focus_mode = s.settings.as_ref().is_some_and(|s| s.focus_mode);
     let total = running_total(s.stats.values());
     let breakdown: Vec<_> = running_by_project(&s.projects, &s.stats)
@@ -252,7 +251,7 @@ pub fn title_bar(state: &Entity<AppState>, actions: Vec<AnyElement>, window: &mu
             })
     });
 
-    let focus_switch = focus_feature.then(|| {
+    let focus_switch = {
         let toggle = {
             let state = state.clone();
             move |checked: bool, cx: &mut App| {
@@ -288,7 +287,7 @@ pub fn title_bar(state: &Entity<AppState>, actions: Vec<AnyElement>, window: &mu
                     .child("Focus"),
             )
             .child(switch("titlebar-focus-switch", focus_mode).on_change(move |checked, _, cx| toggle(checked, cx)))
-    });
+    };
 
     let update_button = ready.map(|(version, edge)| {
         let state = state.clone();
@@ -326,7 +325,7 @@ pub fn title_bar(state: &Entity<AppState>, actions: Vec<AnyElement>, window: &mu
             .flex_none()
             .children(people)
             .children(running)
-            .children(focus_switch)
+            .child(focus_switch)
             .children(update_button)
             .child(div().flex().items_center().gap(px(8.)).children(actions)),
     )

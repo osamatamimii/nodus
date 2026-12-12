@@ -114,11 +114,10 @@ pub fn app_menus(settings: &AppSettings, platform: Platform) -> Vec<Menu> {
     ]);
     menus.push(Menu::new("Edit").items(edit));
 
-    let mut view = Vec::new();
-    if settings.focus_feature {
-        view.push(MenuItem::action("Focus Mode", ToggleFocusMode).checked(settings.focus_mode));
-        view.push(MenuItem::separator());
-    }
+    let mut view = vec![
+        MenuItem::action("Focus Mode", ToggleFocusMode).checked(settings.focus_mode),
+        MenuItem::separator(),
+    ];
     if cfg!(debug_assertions) {
         view.push(MenuItem::action("Reload", Reload));
         view.push(MenuItem::separator());
@@ -156,9 +155,9 @@ pub fn app_menus(settings: &AppSettings, platform: Platform) -> Vec<Menu> {
 }
 
 /// The menu's shortcuts (PLAT-055): every listed one on a Mac but ⌘K;
-/// off a Mac only Ctrl+Shift+N, Ctrl+, and Ctrl+Shift+F (while offered), so
-/// Ctrl and a letter stay a focused terminal's.
-pub fn key_bindings(settings: &AppSettings, platform: Platform) -> Vec<KeyBinding> {
+/// off a Mac only Ctrl+Shift+N, Ctrl+, F11 and Ctrl+Shift+F, so Ctrl and a
+/// letter stay a focused terminal's.
+pub fn key_bindings(platform: Platform) -> Vec<KeyBinding> {
     if platform.is_mac() {
         let mut bindings = vec![
             KeyBinding::new("cmd-,", OpenSettings, None),
@@ -180,20 +179,15 @@ pub fn key_bindings(settings: &AppSettings, platform: Platform) -> Vec<KeyBindin
         if cfg!(debug_assertions) {
             bindings.push(KeyBinding::new("cmd-r", Reload, None));
         }
-        if settings.focus_feature {
-            bindings.push(KeyBinding::new("shift-cmd-f", ToggleFocusMode, None));
-        }
+        bindings.push(KeyBinding::new("shift-cmd-f", ToggleFocusMode, None));
         bindings
     } else {
-        let mut bindings = vec![
+        vec![
             KeyBinding::new("ctrl-shift-n", NewProject, None),
             KeyBinding::new("ctrl-,", OpenSettings, None),
             KeyBinding::new("f11", ToggleFullScreen, None),
-        ];
-        if settings.focus_feature {
-            bindings.push(KeyBinding::new("ctrl-shift-f", ToggleFocusMode, None));
-        }
-        bindings
+            KeyBinding::new("ctrl-shift-f", ToggleFocusMode, None),
+        ]
     }
 }
 
@@ -205,14 +199,9 @@ pub fn install_menus(settings: &AppSettings, cx: &mut App) {
     crate::mac::register_help_menu();
 }
 
-/// Binds the menu's shortcuts once. ⇧⌘F stays bound while focus isn't
-/// offered; toggling then does nothing (UI-047), as the hidden item did.
+/// Binds the menu's shortcuts once.
 pub fn bind_shortcuts(cx: &mut App) {
-    let offered = AppSettings {
-        focus_feature: true,
-        ..AppSettings::default()
-    };
-    cx.bind_keys(key_bindings(&offered, Platform::CURRENT));
+    cx.bind_keys(key_bindings(Platform::CURRENT));
 }
 
 /// What each menu item does (PLAT-046…PLAT-059).
@@ -375,7 +364,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shows_focus_mode_only_while_offered() {
+    fn always_shows_focus_mode_ticked_while_on() {
         let names = |settings: &AppSettings| -> Vec<String> {
             app_menus(settings, Platform::Mac)
                 .into_iter()
@@ -391,10 +380,8 @@ mod tests {
                 })
                 .collect()
         };
-        let off = AppSettings::default();
-        assert!(!names(&off).iter().any(|n| n.starts_with("Focus Mode")));
+        assert_eq!(names(&AppSettings::default())[0], "Focus Mode");
         let on = AppSettings {
-            focus_feature: true,
             focus_mode: true,
             ..AppSettings::default()
         };
@@ -408,9 +395,9 @@ mod tests {
 
     #[test]
     fn keeps_ctrl_letters_for_terminals_off_a_mac() {
-        let bindings = key_bindings(&AppSettings::default(), Platform::Windows);
-        assert_eq!(bindings.len(), 3);
-        let mac = key_bindings(&AppSettings::default(), Platform::Mac);
+        let bindings = key_bindings(Platform::Windows);
+        assert_eq!(bindings.len(), 4);
+        let mac = key_bindings(Platform::Mac);
         assert!(mac.len() > 10);
     }
 

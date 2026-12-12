@@ -279,7 +279,7 @@ CSS keyword easings used in this domain: `ease` = `cubic-bezier(0.25, 0.1, 0.25,
 - **UI-044 Launch open request.** A notification clicked while the window was closed is taken once at start and shown as in UI-043.
 - **UI-045 Show card.** Show card goes to the request's board when another route is open; when that board is already open it closes the terminal modal, transcript preview, agent viewer and diff modal instead; in both cases it closes Settings and records the request (with a session) for the board to reveal, or clears it (without a session).
 - **UI-046 New project from anywhere.** The New Project… command (⇧⌘N / Ctrl+Shift+N) runs "add project" with the native folder picker from any route (UI-289 to UI-292).
-- **UI-047 Toggle focus command.** The Focus Mode command (⇧⌘F / Ctrl+Shift+F) flips `settings.focusMode` only while `settings.focusFeature` is on; otherwise it does nothing.
+- **UI-047 Toggle focus command.** The Focus Mode command (⇧⌘F / Ctrl+Shift+F) flips `settings.focusMode`.
 
 ### Store (UI state and optimistic board mutations)
 
@@ -334,7 +334,7 @@ CSS keyword easings used in this domain: `ease` = `cubic-bezier(0.25, 0.1, 0.25,
 - **UI-093 Project crumb tooltip.** Hovering the board's project crumb shows `<repo path>` and, on a second line, `Double-click to reveal in Finder` (macOS) / `Double-click to show in File Explorer` (elsewhere).
 - **UI-094 Reveal from the crumb.** Double-clicking the board's project crumb reveals the repository folder in Finder/File Explorer and does not zoom the window.
 - **UI-095 Right cluster order.** The right end shows, left to right with 8px gaps: the running count, the Focus switch, the update button, then the open view's own buttons (grid: New Project; board: 09's buttons).
-- **UI-096 Focus switch visibility.** The Focus switch shows only while `settings.focusFeature` is on.
+- **UI-096 Focus switch visibility.** The Focus switch always shows (UI-299).
 - **UI-097 Focus switch toggles.** Toggling the Focus switch, or clicking its `Focus` label, sets `settings.focusMode` to the switch's new state.
 - **UI-098 View action slot.** Each route contributes its own buttons to the end of the right cluster; they appear and disappear with the route.
 - **UI-099 Menu button off a Mac.** Off a Mac the title bar starts with a ☰ button that pops up the full application menu with its top-left 4px below the button's bottom-left corner.
@@ -367,7 +367,7 @@ CSS keyword easings used in this domain: `ease` = `cubic-bezier(0.25, 0.1, 0.25,
 ### Settings dialog
 
 - **UI-116 Opening.** Settings opens from the app menu's Settings… (⌘, / Ctrl+,) on any route.
-- **UI-117 Dialog frame.** Settings is a 680×540px Modal (never taller than the window less 48px): a 188px sidebar on `--bg-sunken` with the title `Settings` over the sections `Appearance`, `Board`, `Capture & Voice`, `Notifications`, `Updates`, `Servers` (added after 1.0.12, UI-315), `Privacy` (added after 1.0.63, UI-350), and beside it the section on show, under a fixed header (the section's name and Close) in a body that scrolls when it doesn't fit. A section's rows sit in boxes (`--bg-sunken`, 0.5px `--border`, radius 10) with a hairline between rows; a group's label, when it has one, sits above its box. Changed after 1.0.10: it was one 440px column of every group.
+- **UI-117 Dialog frame.** Settings is a 680×540px Modal (never taller than the window less 48px): a 188px sidebar on `--bg-sunken` with the title `Settings` over the sections `Appearance`, `Capture & Voice`, `Notifications`, `Updates`, `Servers` (added after 1.0.12, UI-315), `Privacy` (added after 1.0.63, UI-350), and beside it the section on show, under a fixed header (the section's name and Close) in a body that scrolls when it doesn't fit. A section's rows sit in boxes (`--bg-sunken`, 0.5px `--border`, radius 10) with a hairline between rows; a group's label, when it has one, sits above its box. Changed after 1.0.10: it was one 440px column of every group. `Board` (UI-306, UI-130) came after `Appearance` until 1.0.63.
 - **UI-307 Sections.** Clicking a section in the sidebar shows it, scrolled to its top; the selected one has `--bg-selected` and an `--accent` icon. Settings opens at the section shown last (Appearance the first time), at Capture & Voice for the `voice-settings` menu command (a voice prompt found no key: the mic's Settings, CAP-159) and at Updates for `update-settings` (Check for Updates…, UPD-079); either switches an open dialog to its section. A 7px dot follows a section's name while something waits there: `--accent` on Updates when an update is ready, `--status-waiting` on Capture & Voice while the capture shortcut needs Accessibility (UI-133).
 - **UI-118 Reload on open.** Opening Settings re-reads the settings from the core.
 - **UI-119 Focus in and back.** Opening Settings moves keyboard focus into the dialog (the panel itself, with no ring); closing it returns focus to whatever had it before (often a terminal).
@@ -381,8 +381,8 @@ CSS keyword easings used in this domain: `ease` = `cubic-bezier(0.25, 0.1, 0.25,
 - **UI-127 Theme previews.** Each tile shows a miniature board window: `Light` the light tone, `Dark` the dark tone, `System` the light tone with the dark tone over its right part split on a diagonal; the previews keep their tone's colours whatever the app's theme.
 - **UI-128 Appearance hint.** Under the tiles: `System follows the appearance set in macOS.` on a Mac, `System follows the appearance set in Windows.` elsewhere.
 - **UI-129 Pin sidebar row.** `Always show the project sidebar` / `When off, point at the window’s left edge to slide it in.` with a switch bound to `settings.pinProjectRail`.
-- **UI-306 Mouse wheel row.** Section `Board`, first: `Zoom with the mouse wheel` / `Hold ⇧ or ⌘ while scrolling to pan instead. A trackpad still pans with two fingers and zooms with a pinch.` (`Shift or Ctrl` in place of `⇧ or ⌘` off a Mac) with a switch bound to `settings.wheelZoom` (09, BOARD-179). Added after 1.0.7.
-- **UI-130 Focus row.** Section `Board`, after the mouse wheel: `Focus mode` / `Adds a Focus switch to the title bar that shows only the projects in focus. Right-click a project and choose Add to Focus.` with a switch bound to `settings.focusFeature`.
+- **UI-306 Mouse wheel row.** Removed after 1.0.63, with the `Board` section: a mouse's wheel always pans the board (09, BOARD-179). Added after 1.0.7.
+- **UI-130 Focus row.** Removed after 1.0.63, with the `Board` section: focus mode is always offered (UI-299).
 - **UI-131 Capture switch.** Section `Capture & Voice`, group `Floating capture`: `Double-tap ⇧ in any app to capture` / `A panel floats up over what you’re doing. Type or say what you want, and Claude works out whether it’s a new session, a note, a view or a reply to a session.` with a switch bound to `settings.capture`.
 - **UI-132 Capture state polling.** While Settings is open the capture shortcut state is read at once and then every 2000ms; it is read again at once when `settings.capture` changes.
 - **UI-133 Accessibility row.** When the shortcut state is `needs-permission` a row shows `Allow Nodus in Accessibility` / `macOS lets an app hear a key pressed in other apps only with this permission. Click Allow… and turn Nodus on in Privacy & Security › Accessibility. Already on there? It was given to another copy of Nodus: Allow… clears it so macOS asks again.` with a primary `Allow…` button that asks the core to request the permission (07) and shows the state it returns.
@@ -476,7 +476,7 @@ CSS keyword easings used in this domain: `ease` = `cubic-bezier(0.25, 0.1, 0.25,
 - **UI-198 Hidden-count note.** While focusing with N > 0 projects hidden (archived ones included), a note under the grids reads `N other project is hidden by focus mode.` (N = 1) or `N other projects are hidden by focus mode.`
 - **UI-199 Nothing-in-focus note.** With focus mode on but no project in focus and at least one non-archived project, the note reads `Focus mode is on, but no project is in focus yet. Right-click a project and choose Add to Focus.`
 - **UI-200 Dimmed folders.** While focusing, a listed folder not in focus (there only because a session waits) is faded like an archived folder.
-- **UI-201 Focus mark.** With `focusFeature` on, a non-archived folder in focus shows a target badge at its icon's top-left, tooltip `In focus`.
+- **UI-201 Focus mark.** A non-archived folder in focus shows a target badge at its icon's top-left, tooltip `In focus`.
 - **UI-202 Select on press.** A primary-button press on a folder selects it (single selection).
 - **UI-203 Deselect on empty press.** Any press in the grid's scroll area outside a folder (headings, gaps, group buttons included) clears the selection.
 - **UI-204 Selection persists.** The grid's selection survives visiting a board and coming back.
@@ -494,7 +494,7 @@ CSS keyword easings used in this domain: `ease` = `cubic-bezier(0.25, 0.1, 0.25,
 - **UI-216 Project menu.** Right-clicking a folder selects it and opens its menu at the pointer (UI details lists the items).
 - **UI-217 Change colour.** Picking a swatch in the folder menu closes the menu and saves the project's colour.
 - **UI-218 Archive / Unarchive.** `Archive` archives the project and takes it out of focus; `Unarchive` restores it.
-- **UI-219 Focus from the grid.** With `focusFeature` on, a non-archived project's menu offers `Add to Focus` / `Remove from Focus`, which saves `focused`.
+- **UI-219 Focus from the grid.** A non-archived project's menu offers `Add to Focus` / `Remove from Focus`, which saves `focused`.
 - **UI-220 Reveal.** `Reveal in Finder` / `Show in File Explorer` reveals the repository folder.
 - **UI-221 Group header menu.** Right-clicking a group heading opens `Rename Group`, a separator, and `Delete Group` (danger).
 - **UI-222 Rename group.** `Rename Group` replaces the heading with an inline field (UI-237); a changed non-empty name is applied at once and saved.
@@ -568,7 +568,7 @@ CSS keyword easings used in this domain: `ease` = `cubic-bezier(0.25, 0.1, 0.25,
 - **UI-271 Rail hint.** Hovering a rail item (rail shown) shows a hint card 6px right of the rail, vertically centred on the item, fading in from 3px left over 120ms `--ease-out`.
 - **UI-272 Hint content.** A project's hint shows its name and a detail line joining, with ` · `, its group name, `On <server name>` for a server project (UI-311's tooltip: ` · Reconnecting…` follows while the server isn't connected), `N waiting` and/or `N working`, `Not in focus` (while focusing and not in focus), and its shortcut `⌘N`/`Ctrl+N` when it is among the first nine; parts that don't apply are left out, and with none the detail line is absent. The `+` button's hint shows `New Project` and `⇧⌘N` / `Ctrl+Shift+N`. Changed after 1.0.27: it didn't name the server.
 - **UI-273 Hint hides.** The hint hides when the pointer leaves the item, when the rail scrolls, when a rail menu opens, and when the rail hides.
-- **UI-274 Rail menu.** With `focusFeature` on, right-clicking a rail item opens a menu with `Add to Focus` / `Remove from Focus` for that project; with it off, right-click does nothing.
+- **UI-274 Rail menu.** Right-clicking a rail item opens a menu with `Add to Focus` / `Remove from Focus` for that project.
 - **UI-275 Held ⌘ shows numbers.** Holding ⌘ (Ctrl off a Mac) on its own for 300ms shows number badges 1–9 on the first nine rail items, sliding the rail out if hidden.
 - **UI-276 Number guard.** ⌘ numbers (badges and switching) don't start when Shift, Alt or the other modifier (Ctrl on a Mac, Meta elsewhere) is held, while Settings is open, or off a Mac while focus is in a terminal; an auto-repeat ⌘ keydown does not restart the 300ms.
 - **UI-277 ⌘1–⌘9 switch.** ⌘ plus digit N (by key position, top row or numpad) opens the Nth rail project's board (unless it is already open) and is consumed; with no Nth project the key passes through.
@@ -591,15 +591,15 @@ CSS keyword easings used in this domain: `ease` = `cubic-bezier(0.25, 0.1, 0.25,
 - **UI-291 Picker cancelled.** Cancelling the folder picker does nothing.
 - **UI-292 Add then show.** Without "open", the added project becomes the grid selection and the grid shows (navigating there from a board, else refreshing); with "open" (rail `+`) the projects refresh and its board opens unless already open.
 - **UI-293 Set focused.** Bringing a project into or out of focus saves `focused` and refreshes.
-- **UI-294 Toggle focus mode.** Toggling focus mode flips `settings.focusMode` only while `focusFeature` is on.
+- **UI-294 Toggle focus mode.** Toggling focus mode flips `settings.focusMode`.
 - **UI-295 Folder glyph letter.** A project's folder glyph is the first Unicode letter or digit anywhere in its name; with none the folder has no glyph.
 
 ### Focus (`focus.ts`)
 
-- **UI-296 Focus mode on.** Focus mode is on only when `focusFeature` and `focusMode` are both on (missing settings: off).
+- **UI-296 Focus mode on.** Focus mode is on when `focusMode` is on (missing settings: off).
 - **UI-297 Focusing.** The lists narrow only while focus mode is on and at least one non-archived project is in focus.
 - **UI-298 Shows in focus.** While focusing a project shows if it is in focus, if any of its sessions waits on the user, or if it is the open project (rail only).
-- **UI-299 Focus everywhere off.** With `focusFeature` off nothing of focus shows: no title-bar switch, no menu items, no target marks, no filtering, no notes.
+- **UI-299 Focus always offered.** The title-bar switch, the menu item, Add to Focus and the target marks always show. Until 1.0.63 a `settings.focusFeature` switch in Settings (UI-130) offered them, off by default; a file's `focusFeature` is now read nowhere.
 - **UI-300 Focusing definition shared.** The core's add-project uses the same focusing test, so a project added while focusing joins the focus.
 
 ### Platform helpers (`platform.ts`)
@@ -736,11 +736,10 @@ Voice key form:
 Copy, in order (verbatim, see also UI-128…UI-151):
 
 1. `Appearance` — group `Theme`: tiles `System` / `Light` / `Dark`; hint `System follows the appearance set in macOS.` (Mac) / `System follows the appearance set in Windows.`; group `Sidebar`: row `Always show the project sidebar` / `When off, point at the window’s left edge to slide it in.`
-2. `Board` — rows `Zoom with the mouse wheel` (UI-306) and `Focus mode` / `Adds a Focus switch to the title bar that shows only the projects in focus. Right-click a project and choose Add to Focus.`
-3. `Capture & Voice` — group `Floating capture`: row `Double-tap ⇧ in any app to capture` / `A panel floats up over what you’re doing. Type or say what you want, and Claude works out whether it’s a new session, a note, a view or a reply to a session.`; conditional rows `Allow Nodus in Accessibility` / `macOS lets an app hear a key pressed in other apps only with this permission. Click Allow… and turn Nodus on in Privacy & Security › Accessibility. Already on there? It was given to another copy of Nodus: Allow… clears it so macOS asks again.` + `Allow…`; `The double tap couldn’t start on this computer. File › Capture… still opens the panel.`; `Ready. File › Capture… opens it too.` + `Try It`.
+2. `Capture & Voice` — group `Floating capture`: row `Double-tap ⇧ in any app to capture` / `A panel floats up over what you’re doing. Type or say what you want, and Claude works out whether it’s a new session, a note, a view or a reply to a session.`; conditional rows `Allow Nodus in Accessibility` / `macOS lets an app hear a key pressed in other apps only with this permission. Click Allow… and turn Nodus on in Privacy & Security › Accessibility. Already on there? It was given to another copy of Nodus: Allow… clears it so macOS asks again.` + `Allow…`; `The double tap couldn’t start on this computer. File › Capture… still opens the panel.`; `Ready. File › Capture… opens it too.` + `Try It`.
    Group `Voice prompts`: field (`xAI API key` / `Replace the saved xAI API key`) + `Save`; hint per source; `Recordings are sent to xAI to be turned into text.`; error line.
-4. `Notifications` — `Notify me when a session needs me or finishes` / `Only while Nodus is in the background. Click one to open its card.`; Mac: `Count sessions that need me on the Dock icon`; then, in a group of its own, `Answer sessions from your phone` (UI-338).
-5. `Updates` — `Nodus <version>` + status hint + `Check Now` / `Restart to Update`; `Download updates automatically` + platform hint; error: `You can also download the latest version yourself.`
+3. `Notifications` — `Notify me when a session needs me or finishes` / `Only while Nodus is in the background. Click one to open its card.`; Mac: `Count sessions that need me on the Dock icon`; then, in a group of its own, `Answer sessions from your phone` (UI-338).
+4. `Updates` — `Nodus <version>` + status hint + `Check Now` / `Restart to Update`; `Download updates automatically` + platform hint; error: `You can also download the latest version yourself.`
 
 ### Modal
 
@@ -927,7 +926,7 @@ Context menus on the grid (icons 14px in the menu's icon slot):
 
 | Menu | Items, in order |
 | --- | --- |
-| Project (active) | `Open` (`folder-open`, hint `⌘O` / `Ctrl+O`) · `Rename` (`pencil`, hint `↩` / `Enter`) · [focusFeature only] `Add to Focus` or `Remove from Focus` (`target`) · separator · colour swatches (`Folder colour`) · separator · `Move to Group…` (`folder-input`) · `Reveal in Finder` / `Show in File Explorer` (`search`) · separator · `Archive` (`archive`) · `Remove from Nodus…` (`trash-2`, danger) |
+| Project (active) | `Open` (`folder-open`, hint `⌘O` / `Ctrl+O`) · `Rename` (`pencil`, hint `↩` / `Enter`) · `Add to Focus` or `Remove from Focus` (`target`) · separator · colour swatches (`Folder colour`) · separator · `Move to Group…` (`folder-input`) · `Reveal in Finder` / `Show in File Explorer` (`search`) · separator · `Archive` (`archive`) · `Remove from Nodus…` (`trash-2`, danger) |
 | Project (archived) | `Open` · `Rename` · separator · swatches · separator · `Reveal in Finder` / `Show in File Explorer` · separator · `Unarchive` (`archive-restore`) · `Remove from Nodus…` |
 | Group heading | `Rename Group` (`pencil`) · separator · `Delete Group` (`trash-2`, danger) |
 
@@ -988,7 +987,7 @@ Remove confirmation:
 | Anywhere | ⌘, (menu Settings…) | open Settings | UI-039, UI-116 |
 | Anywhere | ⌘W (menu Close) | close the top layer, else board → grid; never the window | UI-040, UI-041 |
 | Anywhere | ⇧⌘N (menu New Project…) | folder picker → add project → grid with it selected | UI-046, UI-292 |
-| Anywhere | ⇧⌘F (menu View › Focus Mode) | flip focus mode (only with focusFeature on) | UI-047 |
+| Anywhere | ⇧⌘F (menu View › Focus Mode) | flip focus mode | UI-047 |
 | Anywhere, off a Mac | Ctrl+N / Ctrl+T / Ctrl+W outside a terminal | New Session / New Terminal / Close | UI-042 |
 | Anywhere | drop OS files outside a drop target | nothing | UI-013 |
 | Title bar | press-drag on empty area | move window | UI-014 |
@@ -1026,7 +1025,7 @@ Remove confirmation:
 | Board (rail) | rest pointer on left edge 100ms | slide rail in | UI-262 |
 | Board (rail) | leave rail/edge | slide out after 300ms | UI-264 |
 | Board (rail) | click item · click `+` | open board · add project and open | UI-260, UI-261 |
-| Board (rail) | right-click item (focusFeature) | Add/Remove from Focus | UI-274 |
+| Board (rail) | right-click item | Add/Remove from Focus | UI-274 |
 | Board | hold ⌘ 300ms | number badges, rail out | UI-275 |
 | Board | ⌘1…⌘9 (top row or numpad, by key position) | open Nth rail project | UI-277 |
 
@@ -1090,8 +1089,8 @@ Owned test file `src/renderer/src/components/projects/focus.test.ts` → Rust `n
 
 | Suite › case | Assertions |
 | --- | --- |
-| focusModeOn › is on only while focus is offered in Settings and switched on | `{focusFeature: true, focusMode: true}` → true; `{true, false}` → false; `null` → false |
-| focusModeOn › stays off while focus is turned off in Settings, whatever the switch says | `{focusFeature: false, focusMode: true}` → false |
+| focusModeOn › is on only while switched on | `{focusFeature: true, focusMode: true}` → true; `{true, false}` → false; `null` → false |
+| focusModeOn › ignores an old focusFeature off | `{focusFeature: false, focusMode: true}` → true |
 | isFocusing › is off while focus mode is off, even with projects in focus | `[a(focused)]`, `false` → false; `[a(focused)]`, `undefined` → false |
 | isFocusing › narrows the lists once focus mode is on and a project is in focus | `[a(focused), b]`, `true` → true |
 | isFocusing › shows everything when nothing is in focus | `[a, b]`, `true` → false |
@@ -1287,8 +1286,8 @@ Risks:
 - [x] UI-127 Theme previews
 - [x] UI-128 Appearance hint
 - [x] UI-129 Pin sidebar row
-- [x] UI-306 Mouse wheel row (added after 1.0.7)
-- [x] UI-130 Focus row
+- [x] UI-306 Mouse wheel row (added after 1.0.7, removed after 1.0.63)
+- [x] UI-130 Focus row (removed after 1.0.63)
 - [x] UI-131 Capture switch
 - [x] UI-132 Capture state polling
 - [x] UI-133 Accessibility row

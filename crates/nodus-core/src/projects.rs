@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use indexmap::IndexMap;
-use nodus_domain::focus::is_focusing;
+use nodus_domain::focus::{focus_mode_on, is_focusing};
 use nodus_domain::{FolderColor, Project, ProjectPatch, ProjectStats};
 use serde_json::Map;
 
@@ -109,10 +109,7 @@ impl ProjectsApi<'_> {
         let picked = random_index();
         Ok(self.nodus.inner.store.update(|state| {
             // UI-300: the same test as the renderer's focus.ts.
-            let focusing = is_focusing(
-                &state.projects,
-                state.settings.focus_feature && state.settings.focus_mode,
-            );
+            let focusing = is_focusing(&state.projects, focus_mode_on(Some(&state.settings)));
             if let Some(existing) = state.projects.iter_mut().find(|p| real_repo_path(&p.repo_path) == real) {
                 if existing.archived == Some(true) || (focusing && existing.focused != Some(true)) {
                     existing.archived = None;
@@ -387,7 +384,6 @@ mod tests {
         nodus
             .settings()
             .update(SettingsPatch {
-                focus_feature: Some(true),
                 focus_mode: Some(true),
                 ..SettingsPatch::default()
             })

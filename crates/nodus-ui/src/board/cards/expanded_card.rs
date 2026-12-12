@@ -257,7 +257,7 @@ pub fn body(
             // board's gesture crossing the card pans on, and the chat under
             // it never scrolls (it doesn't ask the arbiter). XCARD-034: nor
             // does a chat that's run out of room, the board taking over; a
-            // mouse's notches, which zoom the board (BOARD-179), don't spill.
+            // mouse's notches don't spill.
             let actions = env.actions.clone();
             let (chats, chat_id) = (host.clone().filter(|_| chat), id.clone());
             d.child(
