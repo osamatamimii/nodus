@@ -351,6 +351,12 @@ pub(crate) struct RailsUi {
     pill_timer: Option<Task<()>>,
     pub hover: Option<Hover>,
     hover_timer: Option<Task<()>>,
+    /// RAIL-199: how lit each chip and bead is, as the pointer rests on a
+    /// ticket or a chip is lifted.
+    pub lights: super::moments::Lights,
+    /// RAIL-207: the rails whose last drawing asked for the next frame, as
+    /// something on them moved (for the driver).
+    pub asks_frames: std::collections::HashSet<String>,
     /// RAIL-034: the rail a dragged note would land on.
     pub hot: Option<String>,
     /// RAIL-031: `What it does…` up for this rail.
@@ -1688,19 +1694,23 @@ impl BoardCanvas {
                     .iter()
                     .map(|w| json!({ "station": w.station.name(), "count": w.count, "cols": w.cols, "box": at(w.rect), "label": at(w.label) }))
                     .collect();
+                // RAIL-199: how lit each is.
+                let now = Instant::now();
+                let light = |id: &str| self.rails.lights.current(&rail.id, id, now);
                 let tickets: Vec<serde_json::Value> = l
                     .slots
                     .iter()
-                    .map(|s| json!({ "id": s.id, "station": s.station.name(), "index": s.index, "box": at(s.rect) }))
+                    .map(|s| json!({ "id": s.id, "station": s.station.name(), "index": s.index, "box": at(s.rect), "light": light(&s.id) }))
                     .collect();
                 let beads: Vec<serde_json::Value> = l
                     .finished
                     .iter()
                     .flat_map(|f| &f.beads)
-                    .map(|b| json!({ "id": b.id, "movedTo": b.moved_to, "box": at(b.rect) }))
+                    .map(|b| json!({ "id": b.id, "movedTo": b.moved_to, "box": at(b.rect), "light": light(&b.id) }))
                     .collect();
                 drawn.push(json!({
                     "rail": rail.id, "w": l.width, "h": l.height, "stacked": l.stacked, "box": at(Rect { x: 0.0, y: 0.0, w: l.width, h: l.height }),
+                    "frames": self.rails.asks_frames.contains(&rail.id),
                     "wells": wells, "tickets": tickets, "beads": beads,
                     "preparing": l.preparing.iter().map(|r| at(*r)).collect::<Vec<_>>(),
                 }));

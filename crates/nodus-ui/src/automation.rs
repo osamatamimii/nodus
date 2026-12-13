@@ -96,11 +96,14 @@
 //!                                                  {text, focused} | null, box: {x, y, w, h}, rows:
 //!                                                  [{part: before | line:<id> | ci | add | change |
 //!                                                  none | field, x, y, w, h}]} | null (CHECK-101),
-//!                                                  stations: [{rail, w, h, stacked, box, wells:
+//!                                                  stations: [{rail, w, h, stacked, box, frames
+//!                                                  (its last drawing asked for the next frame,
+//!                                                  RAIL-207), wells:
 //!                                                  [{station, count, cols, box, label}], tickets:
-//!                                                  [{id, station, index, box}], beads: [{id,
-//!                                                  movedTo, box}], preparing: [box]}] (RAIL-197's
-//!                                                  as drawn, boxes {x, y, w, h})}
+//!                                                  [{id, station, index, box, light}], beads: [{id,
+//!                                                  movedTo, box, light}], preparing: [box]}]
+//!                                                  (RAIL-197's as drawn, boxes {x, y, w, h};
+//!                                                  light 1, or 0.28 dimmed, RAIL-199)}
 //! {"cmd":"bar"}                                   the board's prompt bar as last drawn (points):
 //!                                                  {text, target, into, open, focused, sending,
 //!                                                  takes, attached: [chips, BAR-046], pill: {x, y,

@@ -12,6 +12,7 @@
 //! lengths are board units ([`fu`]). The ticket's card, which floats over the board in screen
 //! pixels, is here too (TICKET-020).
 
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use gpui::component::input::{Redo, Undo};
@@ -35,7 +36,7 @@ use nodus_domain::{
 use super::ticket::{self, ChipLook, Tone};
 use super::{Shadow, Z};
 use crate::board::canvas::BoardCanvas;
-use crate::board::moments::Leg;
+use crate::board::moments::{self, Leg, RailStep};
 use crate::board::overlays::ink::{link_rgba, shape_tone};
 use crate::board::rail_checks;
 use crate::board::rail_lane::{self as lane, Guesses};
@@ -167,6 +168,30 @@ impl BoardCanvas {
         let now = Instant::now();
         let rid = rail.id.clone();
         let z = Z(zoom);
+        // RAIL-207: moves are instant while the OS asks for reduced motion
+        // (and in parity shots); only those on screen ask for frames.
+        let still = crate::parity::frozen(cx) || cx.reduce_motion();
+        let origin = self.node(&rail.id).map(|n| n.position);
+        let view = self.visible_rect();
+        let on_screen = |r: &nodus_domain::Rect| {
+            origin.is_some_and(|o| {
+                crate::board::render::overlaps(
+                    nodus_domain::Rect {
+                        x: o.x + r.x,
+                        y: o.y + r.y,
+                        ..*r
+                    },
+                    view,
+                )
+            })
+        };
+        let mut moving = false;
+        // RAIL-199: the ticket pointed at or lifted, and what stays lit.
+        let lit = self
+            .lit_focus(&layout, origin)
+            .and_then(|id| tickets.get(&id))
+            .map(|tk| moments::lit(&tickets, tk));
+        let mut drawn_keys: HashSet<String> = HashSet::new();
 
         // RAIL-021: the raised panel, opaque, with the medium shadow; its
         // hairline ring drawn round it as round. RAIL-034: its hot style.
@@ -219,17 +244,32 @@ impl BoardCanvas {
             .collect();
 
         // RAIL-044…RAIL-046, RAIL-198, RAIL-200: the chips in their stations.
+        // RAIL-207: one moving to its next station glides there, its frame
+        // easing to its new size; one just added fades in, rising.
         let mut chips: Vec<AnyElement> = Vec::new();
         for slot in &layout.slots {
             let Some(tk) = tickets.get(&slot.id) else { continue };
-            let r = slot.rect;
-            let size = (r.w as f32, r.h as f32);
+            let size = (slot.rect.w as f32, slot.rect.h as f32);
+            let step = self.moments.rail_step(&rail.id, &tk.id, now);
+            let (r, frame, entering) = match step {
+                Some(RailStep::Glide { from, e }) => {
+                    let r = moments::lerp_rect(from, slot.rect, f64::from(e));
+                    (r, Some((r.w as f32, r.h as f32)), 1.0)
+                }
+                Some(RailStep::Enter(e)) => (slot.rect, None, e),
+                _ => (slot.rect, None, 1.0),
+            };
+            let shown = on_screen(&r);
+            moving |= step.is_some() && shown;
+            let light = self.light(&rail.id, &tk.id, lit.as_ref(), now, still, shown, &mut moving);
+            drawn_keys.insert(tk.id.clone());
             let at = |el: gpui::Stateful<gpui::Div>| {
                 el.absolute()
                     .left(fu(r.x as f32))
-                    .top(fu(r.y as f32))
-                    .w(fu(size.0))
-                    .h(fu(size.1))
+                    .top(fu(r.y as f32 + moments::ENTER_RISE * (1.0 - entering)))
+                    .w(fu(r.w as f32))
+                    .h(fu(r.h as f32))
+                    .when(light * entering < 1.0, |d| d.opacity(light * entering))
             };
             // TICKET-026…TICKET-028: a lifted chip's place shows it faintly,
             // also while it glides back; one gliding into a new rail is drawn
@@ -269,11 +309,10 @@ impl BoardCanvas {
                 ring: self.rails.ring(&tk.id, now),
                 fold,
                 size: Some(size),
+                frame,
                 ..ChipLook::default()
             };
-            if look.ring.is_some() {
-                window.request_animation_frame();
-            }
+            moving |= look.ring.is_some();
             let el = at(div().id(ElementId::Name(format!("rail-ticket-{}", tk.id).into()))).child(
                 ticket::rail_chip(tk, look, &after, zoom, &t, window, cx)
                     .when(ghost, |d| d.opacity(crate::board::ticket_drag::GHOST)),
@@ -306,19 +345,76 @@ impl BoardCanvas {
             let mut beads: Vec<AnyElement> = vec![label.into_any_element()];
             for bead in &row.beads {
                 let Some(tk) = tickets.get(&bead.id) else { continue };
-                let r = bead.rect;
+                // RAIL-207: beads glide as the row makes room, and fade in.
+                let step = self.moments.rail_step(&rail.id, &tk.id, now);
+                let (r, entering) = match step {
+                    Some(RailStep::Glide { from, e }) => (moments::lerp_rect(from, bead.rect, f64::from(e)), 1.0),
+                    Some(RailStep::Enter(e)) => (bead.rect, e),
+                    _ => (bead.rect, 1.0),
+                };
+                let shown = on_screen(&r);
+                moving |= step.is_some() && shown;
+                let light = self.light(&rail.id, &tk.id, lit.as_ref(), now, still, shown, &mut moving);
+                drawn_keys.insert(tk.id.clone());
                 let key = ElementId::Name(format!("rail-bead-{}", tk.id).into());
                 let at = |el: gpui::Stateful<gpui::Div>| {
                     el.absolute()
                         .left(fu(r.x as f32))
-                        .top(fu(r.y as f32))
+                        .top(fu(r.y as f32 + moments::ENTER_RISE * (1.0 - entering)))
                         .w(fu(r.w as f32))
                         .h(fu(r.h as f32))
+                        .when(light * entering < 1.0, |d| d.opacity(light * entering))
+                };
+                // RAIL-207: a chip that became this bead folds into it, from
+                // where it was: the bead comes in as the fold ends.
+                let folding = |bead_el: gpui::Div,
+                               from: nodus_domain::Rect,
+                               p: f32,
+                               window: &mut Window,
+                               cx: &mut Context<'_, Self>| {
+                    let e = motion::ease_in_out(p);
+                    let mid = |r: &nodus_domain::Rect| ((r.x + r.w / 2.0) as f32, (r.y + r.h / 2.0) as f32);
+                    let ((ax, ay), (bx, by)) = (mid(&from), mid(&bead.rect));
+                    let (mx, my) = (ax + (bx - ax) * e, ay + (by - ay) * e);
+                    let (cw, ch) = (from.w as f32, from.h as f32);
+                    let (title, landed) = moments::fold_at(p);
+                    let look = ChipLook {
+                        fold: e,
+                        size: Some((cw, ch)),
+                        fold_to: Some((bead.rect.w as f32, bead.rect.h as f32)),
+                        rest: Some(title),
+                        ..ChipLook::default()
+                    };
+                    div()
+                        .id(key.clone())
+                        .absolute()
+                        .left(fu(mx - cw / 2.0))
+                        .top(fu(my - ch / 2.0))
+                        .w(fu(cw))
+                        .h(fu(ch))
+                        .when(light < 1.0, |d| d.opacity(light))
+                        .child(
+                            ticket::chip(tk, look, zoom, &t, window, cx)
+                                .when(landed > 0.0, |d| d.opacity(1.0 - landed)),
+                        )
+                        .when(landed > 0.0, |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .left(fu((cw - bead.rect.w as f32) / 2.0))
+                                    .top(fu((ch - bead.rect.h as f32) / 2.0))
+                                    .w(fu(bead.rect.w as f32))
+                                    .h(fu(bead.rect.h as f32))
+                                    .child(bead_el.opacity(landed)),
+                            )
+                        })
+                        .into_any_element()
                 };
                 match &bead.moved_to {
-                    // RAIL-111: the chip folds into its bead as it leaves,
-                    // and the bead fades in as the fold ends; where it went
-                    // when the pointer rests on it, and a click shows it.
+                    // RAIL-111: the chip folds to its pill where it was as it
+                    // leaves, and the bead fades in as the fold ends; where
+                    // it went when the pointer rests on it, and a click
+                    // shows it.
                     Some(to) => {
                         let leaving = self
                             .moments
@@ -326,21 +422,21 @@ impl BoardCanvas {
                             .filter(|tr| !tr.copy && tr.from_rail == rail.id)
                             .cloned();
                         let (fold, opacity) = match leaving.as_ref().and_then(|tr| tr.leg(now).map(|l| (tr, l))) {
-                            Some((_, Leg::Fold(p))) => (Some(motion::ease_in_out(p)), 0.0),
+                            Some((tr, Leg::Fold(p))) => (tr.from.map(|r| (r, motion::ease_in_out(p))), 0.0),
                             Some((tr, _)) => (None, (tr.since_fold(now) / 160.0).clamp(0.0, 1.0) as f32),
                             None => (None, 1.0),
                         };
-                        if let Some(e) = fold {
-                            let (cw, ch) = (stations::CHIP_W as f32, stations::CHIP_H as f32);
-                            let (cx_, cy) = ((r.x + r.w / 2.0) as f32, (r.y + r.h / 2.0) as f32);
+                        if let Some((from, e)) = fold {
+                            let (cw, ch) = (from.w as f32, from.h as f32);
                             beads.push(
                                 div()
                                     .id(key)
                                     .absolute()
-                                    .left(fu(cx_ - cw / 2.0))
-                                    .top(fu(cy - ch / 2.0))
+                                    .left(fu(from.x as f32))
+                                    .top(fu(from.y as f32))
                                     .w(fu(cw))
                                     .h(fu(ch))
+                                    .when(light < 1.0, |d| d.opacity(light))
                                     .child(ticket::chip(
                                         tk,
                                         ChipLook {
@@ -355,6 +451,13 @@ impl BoardCanvas {
                                     ))
                                     .into_any_element(),
                             );
+                            continue;
+                        }
+                        // One that moved on with no arrow folds in as one
+                        // that finishes does.
+                        if let Some(RailStep::Fold { from, p }) = step {
+                            let el = ticket::place(tk.label(), 1.0, zoom, &t);
+                            beads.push(folding(el, from, p, window, cx));
                             continue;
                         }
                         // TICKET-060: one that went into a view names it.
@@ -381,15 +484,18 @@ impl BoardCanvas {
                     // A ticket done here: still its ticket, which lifts, has
                     // its menu and its card, as its chip did.
                     None => {
+                        if let Some(RailStep::Fold { from, p }) = step {
+                            let el = ticket::bead(tk.label(), 1.0, zoom, &t);
+                            beads.push(folding(el, from, p, window, cx));
+                            continue;
+                        }
                         let settling = self.settling(&tk.id, now);
                         if settling == Some(false) {
                             continue;
                         }
                         let ghost = self.lifted_ticket() == Some(tk.id.as_str()) || settling == Some(true);
                         let ring = self.rails.ring(&tk.id, now);
-                        if ring.is_some() {
-                            window.request_animation_frame();
-                        }
+                        moving |= ring.is_some();
                         let el = at(div().id(key))
                             .child(
                                 ticket::bead(tk.label(), 1.0, zoom, &t)
@@ -551,22 +657,28 @@ impl BoardCanvas {
             })
             .child(pace);
 
-        // TICKET-066, TICKET-067: their chips, where they'll land.
+        // TICKET-066, TICKET-067: their chips, where they'll land. RAIL-199:
+        // they dim with the rest while a ticket is lit.
         let prep_chips: Vec<AnyElement> = prepping
             .into_iter()
             .zip(&layout.preparing)
             .map(|((key, sentence, failed), at)| {
                 let el = self.prep_chip(key, &sentence, failed, zoom, interactive, &t, window, cx);
+                let id = format!("prep-{key}");
+                let light = self.light(&rail.id, &id, lit.as_ref(), now, still, on_screen(at), &mut moving);
+                drawn_keys.insert(id);
                 div()
                     .absolute()
                     .left(fu(at.x as f32))
                     .top(fu(at.y as f32))
                     .w(fu(at.w as f32))
                     .h(fu(at.h as f32))
+                    .when(light < 1.0, |d| d.opacity(light))
                     .child(el)
                     .into_any_element()
             })
             .collect();
+        self.rails.lights.tidy(&rail.id, &drawn_keys);
 
         // RAIL-026: what an empty rail says, the one place the app does:
         // while it isn't set up, what a rail is and what it does (RAIL-174);
@@ -626,16 +738,29 @@ impl BoardCanvas {
                 el.into_any_element()
             }
         });
+        // RAIL-207: the status bar's segments ease to their new widths.
+        let room = w - 2.0 * PAD;
+        let eased = self.moments.bar(&rail.id, room, now);
+        moving |= eased.is_some() && layout.bar.as_ref().is_some_and(on_screen);
         let footer = footer(
             rail,
             counts,
-            w - 2.0 * PAD,
+            eased,
+            room,
             &measure,
             crate::parity::now_ms(cx),
             claude,
             ask,
             &t,
         );
+        // RAIL-207: it asks for the next frame only while something on it
+        // moves; the driver hears whether it did.
+        if moving {
+            window.request_animation_frame();
+            self.rails.asks_frames.insert(rail.id.clone());
+        } else {
+            self.rails.asks_frames.remove(&rail.id);
+        }
 
         // RAIL-024: the ports, where links meet it and mid-side.
         let ends: Vec<(Point, Rgba)> = self
@@ -769,6 +894,47 @@ impl BoardCanvas {
             .bg(t.bg_canvas)
             .child(label)
             .into_any_element()
+    }
+
+    /// RAIL-199: the ticket on a rail laid out as `layout` whose own stay
+    /// lit: the one lifted, else the one whose chip or solid bead the
+    /// pointer is on. A chip that moved away from under the pointer sends
+    /// no leave, so the pointer is checked against where it's drawn.
+    /// `origin` is the rail's top left.
+    fn lit_focus(&self, layout: &stations::Layout, origin: Option<Point>) -> Option<String> {
+        if let Some(id) = self.lifted_ticket() {
+            return layout.ticket_rect(id).map(|_| id.to_owned());
+        }
+        let hover = self.rails.hover.as_ref().filter(|h| h.over_chip)?;
+        let at = layout.ticket_rect(&hover.ticket)?;
+        let (o, p) = (origin?, self.to_flow(self.pointer?));
+        let (x, y) = (p.x - o.x, p.y - o.y);
+        let over = x >= at.x - 1.0 && x <= at.x + at.w + 1.0 && y >= at.y - 1.0 && y <= at.y + at.h + 1.0;
+        over.then(|| hover.ticket.clone())
+    }
+
+    /// RAIL-199: how lit the chip or bead `key` on `rail` is this frame:
+    /// full, or [`moments::DIM`] while another ticket is lit there and it
+    /// isn't one of that ticket's, easing between over 120 ms (at once when
+    /// `still`). An easing one on screen keeps the frames coming.
+    #[allow(clippy::too_many_arguments)]
+    fn light(
+        &mut self,
+        rail: &str,
+        key: &str,
+        lit: Option<&HashSet<String>>,
+        now: Instant,
+        still: bool,
+        shown: bool,
+        moving: &mut bool,
+    ) -> f32 {
+        let to = match lit {
+            Some(lit) if !lit.contains(key) => moments::DIM,
+            _ => 1.0,
+        };
+        let (level, easing) = self.rails.lights.level(rail, key, to, now, still);
+        *moving |= easing && shown;
+        level
     }
 
     /// TICKET-020…TICKET-022, TICKET-026: what a ticket's chip or solid
@@ -1694,17 +1860,18 @@ impl BoardCanvas {
 }
 
 /// RAIL-025: the status bar at the panel's foot, `room` wide: a segment for
-/// each state with tickets, sized by its count, round only at the bar's
-/// ends (a parent's clip is square), the counts its tooltip. An empty rail
-/// has none. Under it, a line only for an exception, the longest way it
-/// fits: `claude`, Claude's look while Claude works on the rail's checks
-/// (28 CHECK-107); `ask`, while Claude's commands wait for the user
-/// (CHECK-143); `Paused` (RAIL-091); or, on a server's board, the wait for
-/// nodus-host to restart (SRV-227).
+/// each state with tickets, sized by its count (or `eased` there, RAIL-207),
+/// round only at the bar's ends (a parent's clip is square), the counts its
+/// tooltip. An empty rail has none. Under it, a line only for an exception,
+/// the longest way it fits: `claude`, Claude's look while Claude works on
+/// the rail's checks (28 CHECK-107); `ask`, while Claude's commands wait for
+/// the user (CHECK-143); `Paused` (RAIL-091); or, on a server's board, the
+/// wait for nodus-host to restart (SRV-227).
 #[allow(clippy::too_many_arguments)]
 fn footer(
     rail: &BoardRail,
     counts: FooterCounts,
+    eased: Option<[(f64, f64); 5]>,
     room: f64,
     measure: &dyn Fn(&str) -> f64,
     now_ms: f64,
@@ -1772,14 +1939,30 @@ fn footer(
     } else {
         STATUS_FOOT
     };
-    let parts = outputs::status_parts(&counts);
-    let widths = outputs::status_widths(&parts, room);
-    let last = parts.len().saturating_sub(1);
-    let segments: Vec<AnyElement> = parts
-        .iter()
-        .zip(widths)
-        .enumerate()
-        .map(|(i, ((part, _), w))| {
+    // Each part where it starts and how wide, none wide while it has no
+    // tickets, so one coming or going eases from or to nothing.
+    let spans = eased.or_else(|| {
+        let n = [
+            counts.finished,
+            counts.checking,
+            counts.running,
+            counts.need_you,
+            counts.waiting,
+        ];
+        moments::bar_spans(n, room)
+    });
+    let parts = [
+        StatusPart::Finished,
+        StatusPart::Checking,
+        StatusPart::Working,
+        StatusPart::NeedsYou,
+        StatusPart::UpNext,
+    ];
+    let segments: Vec<AnyElement> = spans
+        .into_iter()
+        .flat_map(|spans| parts.into_iter().zip(spans))
+        .filter(|(_, (_, w))| *w > 0.01)
+        .map(|(part, (x, w))| {
             let color = match part {
                 StatusPart::Finished => t.status_done,
                 StatusPart::Checking => Rgba {
@@ -1791,12 +1974,14 @@ fn footer(
                 StatusPart::UpNext => t.border_strong,
             };
             div()
-                .flex_none()
+                .absolute()
+                .top_0()
+                .left(fu(x as f32))
                 .h_full()
                 .w(fu(w as f32))
                 .bg(color)
-                .when(i == 0, |d| d.rounded_l(fu(BAR_H / 2.)))
-                .when(i == last, |d| d.rounded_r(fu(BAR_H / 2.)))
+                .when(x < 0.5, |d| d.rounded_l(fu(BAR_H / 2.)))
+                .when(x + w > room - 0.5, |d| d.rounded_r(fu(BAR_H / 2.)))
                 .into_any_element()
         })
         .collect();
@@ -1810,13 +1995,7 @@ fn footer(
             .h(fu(BAR_H + 2.0 * BAR_HIT))
             .py(fu(BAR_HIT))
             .tooltip(native_tooltip_within(tip.clone().into(), COUNTS_TIP_W))
-            .child(
-                div()
-                    .size_full()
-                    .flex()
-                    .gap(fu(outputs::STATUS_GAP as f32))
-                    .children(segments),
-            )
+            .child(div().relative().size_full().children(segments))
     });
     div()
         .absolute()

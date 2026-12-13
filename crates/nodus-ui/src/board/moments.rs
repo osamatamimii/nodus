@@ -1,16 +1,22 @@
 //! What just happened on the board that motion marks (spec 15): something
 //! new arriving (MOTION-010), Claude drawing (MOTION-020…MOTION-025), a
 //! session stopping to ask (MOTION-013), a long run finishing (MOTION-031)
-//! the news running up a lineage edge (MOTION-035) and a message running
-//! from one session to another (MOTION-044). The canvas shows it
-//! each board it rebuilds from; the nodes, links, edges and the pen ask it
-//! where each thing is in its moment.
+//! the news running up a lineage edge (MOTION-035), a message running
+//! from one session to another (MOTION-044), and on rails, tickets riding
+//! arrows (RAIL-110), gliding between stations, folding into beads and
+//! fading in, and status bars easing (RAIL-207). The canvas shows it
+//! each board it rebuilds from; the nodes, links, edges, rails and the pen
+//! ask it where each thing is in its moment. Rails' lighting (RAIL-199) is
+//! here too.
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use nodus_board::geometry::Point;
-use nodus_domain::{BoardSnapshot, Rect, SessionStatus, ShapeKind};
+use nodus_board::rails::order::{self, Tickets};
+use nodus_board::rails::outputs::{self, StatusPart};
+use nodus_board::rails::stations::Layout;
+use nodus_domain::{BoardRail, BoardSnapshot, BoardTicket, Rect, SessionStatus, ShapeKind, TicketStatus};
 
 use super::cards::present;
 
@@ -38,6 +44,21 @@ const TRANSIT_GAP_MS: u64 = 120;
 /// RAIL-111: the ride takes 1.1 ms a board unit of the arrow, within these.
 const RIDE_MIN_MS: f64 = 480.0;
 const RIDE_MAX_MS: f64 = 1400.0;
+/// RAIL-207: a ticket moving to its next station glides there, eased out.
+pub const GLIDE_MS: f64 = 450.0;
+/// RAIL-207: a ticket that finishes folds into its bead, its title gone
+/// in the first 120 ms.
+pub const FINISH_MS: f64 = 300.0;
+pub const FINISH_TITLE_MS: f64 = 120.0;
+/// RAIL-207: a ticket added fades in where it lands, rising 4 units, as
+/// `nodus-enter` does (MOTION-036).
+pub const ENTER_MS: f64 = 220.0;
+pub const ENTER_RISE: f32 = 4.0;
+/// RAIL-207: a status bar's segments ease to their new widths.
+pub const BAR_MS: f64 = 450.0;
+/// RAIL-199: what isn't lit fades to this, and back, over `LIGHT_MS`.
+pub const DIM: f32 = 0.28;
+pub const LIGHT_MS: f64 = 120.0;
 /// A run this long gets the ring when it finishes (MOTION-031).
 const LONG_RUN: Duration = Duration::from_secs(30);
 /// What Claude made this recently is drawn; older (⌘Z bringing it back, a
@@ -206,6 +227,10 @@ pub struct Transit {
     /// When it sets off.
     pub at: Instant,
     pub ride_ms: f64,
+    /// Where its chip was on the rail it left (the rail's units), which
+    /// folds from there into its place's bead; None when it was a bead
+    /// already, or the rail wasn't drawn.
+    pub from: Option<Rect>,
 }
 
 /// Where a ticket in transit is.
@@ -257,6 +282,267 @@ impl Transit {
     }
 }
 
+/// RAIL-207: where a rail draws one of its tickets, in the rail's units.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Spot {
+    /// Its chip in a station.
+    Chip(Rect),
+    /// Its bead in the Finished row: solid, or dashed once it moved on.
+    Bead(Rect),
+}
+
+/// RAIL-207: what a rail drew, as the canvas laid it out for a board.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RailSpots {
+    /// The width its stations were laid out at: a resize, or RAIL-206's
+    /// widening, reflows them with no glide (RAIL-028).
+    pub width: f64,
+    pub spots: HashMap<String, Spot>,
+    /// RAIL-025: how many tickets each of the status bar's parts has, in
+    /// the bar's order: finished, checking, working, needs you, up next.
+    pub counts: [usize; 5],
+}
+
+impl RailSpots {
+    /// What `rail` draws as `layout` lays it out.
+    pub fn of(layout: &Layout, rail: &BoardRail, tickets: &Tickets<'_>) -> Self {
+        let mut spots: HashMap<String, Spot> = layout
+            .slots
+            .iter()
+            .map(|s| (s.id.clone(), Spot::Chip(s.rect)))
+            .collect();
+        if let Some(row) = &layout.finished {
+            spots.extend(row.beads.iter().map(|b| (b.id.clone(), Spot::Bead(b.rect))));
+        }
+        let c = outputs::footer_counts(rail, tickets);
+        Self {
+            width: layout.width,
+            spots,
+            counts: [c.finished, c.checking, c.running, c.need_you, c.waiting],
+        }
+    }
+}
+
+/// RAIL-025: the status bar's parts, in its order.
+const BAR_PARTS: [StatusPart; 5] = [
+    StatusPart::Finished,
+    StatusPart::Checking,
+    StatusPart::Working,
+    StatusPart::NeedsYou,
+    StatusPart::UpNext,
+];
+
+/// RAIL-025: where each of the status bar's five parts starts and how wide
+/// it is, in a bar `room` wide: the parts with tickets as RAIL-025 sizes
+/// them, those without none wide where they'd start, so a part coming or
+/// going eases from or to nothing. None with no tickets: no bar.
+pub fn bar_spans(counts: [usize; 5], room: f64) -> Option<[(f64, f64); 5]> {
+    let parts: Vec<(StatusPart, usize)> = BAR_PARTS.into_iter().zip(counts).filter(|&(_, n)| n > 0).collect();
+    let widths = outputs::status_widths(&parts, room);
+    if widths.is_empty() {
+        return None;
+    }
+    let mut spans = [(0.0, 0.0); 5];
+    let (mut x, mut drawn) = (0.0, widths.into_iter());
+    for (span, n) in spans.iter_mut().zip(counts) {
+        if n == 0 {
+            *span = (x, 0.0);
+            continue;
+        }
+        let w = drawn.next().unwrap_or(0.0);
+        *span = (x, w);
+        x += w + outputs::STATUS_GAP;
+    }
+    Some(spans)
+}
+
+/// RAIL-207: how a ticket moves on its rail.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Move {
+    /// To its next station, or along its station as it reflows, from
+    /// where its chip was drawn.
+    Glide(Rect),
+    /// From its chip into its bead in the Finished row.
+    Fold(Rect),
+    /// Added: fading in where it lands.
+    Enter,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct RailMove {
+    kind: Move,
+    at: Instant,
+}
+
+/// RAIL-207: where a ticket is in its move on its rail.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum RailStep {
+    /// Gliding from `from` into its slot, 0…1 eased out.
+    Glide { from: Rect, e: f32 },
+    /// Folding from its chip at `from` into its bead, 0…1 linear.
+    Fold { from: Rect, p: f32 },
+    /// Fading in where it landed, 0…1 eased out.
+    Enter(f32),
+}
+
+impl RailMove {
+    fn step(&self, now: Instant) -> Option<RailStep> {
+        let ms = since(self.at, now);
+        let part = |of: f64| (ms < of).then(|| (ms / of) as f32);
+        let ease = crate::theme::motion::ease_out;
+        match self.kind {
+            Move::Glide(from) => part(GLIDE_MS).map(|p| RailStep::Glide { from, e: ease(p) }),
+            Move::Fold(from) => part(FINISH_MS).map(|p| RailStep::Fold { from, p }),
+            Move::Enter => part(ENTER_MS).map(|p| RailStep::Enter(ease(p))),
+        }
+    }
+}
+
+/// RAIL-207: a rail's status bar easing from one set of widths to the
+/// next, in a bar `room` wide.
+#[derive(Debug, Clone, Copy)]
+struct BarEase {
+    room: f64,
+    from: [(f64, f64); 5],
+    to: [(f64, f64); 5],
+    at: Instant,
+}
+
+impl BarEase {
+    fn at(&self, now: Instant) -> Option<[(f64, f64); 5]> {
+        let p = since(self.at, now) / BAR_MS;
+        if p >= 1.0 {
+            return None;
+        }
+        let e = f64::from(crate::theme::motion::ease_out(p as f32));
+        let mut out = self.to;
+        for ((o, a), b) in out.iter_mut().zip(self.from).zip(self.to) {
+            *o = (a.0 + (b.0 - a.0) * e, a.1 + (b.1 - a.1) * e);
+        }
+        Some(out)
+    }
+}
+
+/// RAIL-207: a fold into a bead at `p` (0…1 of its 300 ms): how much of
+/// the chip's title (with its mark and perforation) still shows, gone in
+/// the first 120 ms, and how far the bead itself has come in, over the
+/// last 90 ms.
+pub fn fold_at(p: f32) -> (f32, f32) {
+    let title = (1.0 - f64::from(p) * FINISH_MS / FINISH_TITLE_MS).max(0.0) as f32;
+    (title, ((p - 0.7) / 0.3).clamp(0.0, 1.0))
+}
+
+/// A rect `e` of the way from `a` to `b`.
+pub fn lerp_rect(a: Rect, b: Rect, e: f64) -> Rect {
+    let mix = |p: f64, q: f64| p + (q - p) * e;
+    Rect {
+        x: mix(a.x, b.x),
+        y: mix(a.y, b.y),
+        w: mix(a.w, b.w),
+        h: mix(a.h, b.h),
+    }
+}
+
+/// RAIL-199: what stays lit while the pointer is on `focus`'s chip or
+/// bead, or its chip is lifted: it, the unmet needs it waits on (a done
+/// one waits on nothing), and the tickets not yet done that need it.
+pub fn lit(tickets: &Tickets<'_>, focus: &BoardTicket) -> HashSet<String> {
+    let mut out: HashSet<String> = HashSet::from([focus.id.clone()]);
+    if focus.status != TicketStatus::Done {
+        out.extend(order::unmet_needs(tickets, focus).into_iter().map(|t| t.id.clone()));
+    }
+    out.extend(
+        tickets
+            .all()
+            .iter()
+            .filter(|t| t.status != TicketStatus::Done && t.needs.iter().any(|n| n == &focus.id))
+            .map(|t| t.id.clone()),
+    );
+    out
+}
+
+/// RAIL-199: a chip or bead easing between lit and dimmed.
+#[derive(Debug, Clone, Copy)]
+struct Fade {
+    from: f32,
+    to: f32,
+    at: Instant,
+}
+
+impl Fade {
+    fn level(&self, now: Instant) -> f32 {
+        if self.done(now) {
+            return self.to;
+        }
+        let p = (since(self.at, now) / LIGHT_MS) as f32;
+        self.from + (self.to - self.from) * crate::theme::motion::ease_out(p)
+    }
+
+    fn done(&self, now: Instant) -> bool {
+        since(self.at, now) >= LIGHT_MS
+    }
+}
+
+/// RAIL-199: how lit each chip and bead on the rails is, by its rail and
+/// its key (a ticket's id, or a prepared chip's).
+#[derive(Default)]
+pub struct Lights {
+    fades: HashMap<(String, String), Fade>,
+}
+
+impl Lights {
+    /// How lit `key` on `rail` is at `now`, easing over 120 ms to `to`
+    /// (1, or [`DIM`]) when that's new; straight there when `instant`
+    /// (reduced motion). Also whether it's still easing.
+    pub fn level(&mut self, rail: &str, key: &str, to: f32, now: Instant, instant: bool) -> (f32, bool) {
+        let id = (rail.to_owned(), key.to_owned());
+        let current = self.fades.get(&id).map_or(1.0, |f| f.level(now));
+        match self.fades.get(&id) {
+            Some(f) if f.to == to && !instant => {
+                if f.done(now) && to >= 1.0 {
+                    self.fades.remove(&id);
+                    return (1.0, false);
+                }
+                (f.level(now), !f.done(now))
+            }
+            None if to >= 1.0 => (1.0, false),
+            _ if instant => {
+                if to >= 1.0 {
+                    self.fades.remove(&id);
+                } else {
+                    let at = now.checked_sub(Duration::from_secs(1)).unwrap_or(now);
+                    self.fades.insert(id, Fade { from: to, to, at });
+                }
+                (to, false)
+            }
+            _ => {
+                self.fades.insert(
+                    id,
+                    Fade {
+                        from: current,
+                        to,
+                        at: now,
+                    },
+                );
+                (current, true)
+            }
+        }
+    }
+
+    /// How lit `key` on `rail` is at `now`, as it was last drawn.
+    pub fn current(&self, rail: &str, key: &str, now: Instant) -> f32 {
+        self.fades
+            .get(&(rail.to_owned(), key.to_owned()))
+            .map_or(1.0, |f| f.level(now))
+    }
+
+    /// Forgets a rail's chips whose fades are over, but those still dim:
+    /// a ticket that left a rail while dimmed doesn't keep its fade.
+    pub fn tidy(&mut self, rail: &str, drawn: &HashSet<String>) {
+        self.fades.retain(|(r, key), _| r != rail || drawn.contains(key));
+    }
+}
+
 /// Something new from Claude, waiting to be put in its session's drawing.
 struct New {
     id: String,
@@ -292,6 +578,16 @@ pub struct Moments {
     /// before the first), and the tickets in transit.
     ticket_rails: Option<HashMap<String, String>>,
     transits: Vec<Transit>,
+    /// RAIL-207: what each rail drew in the board seen last (none before
+    /// the first), tickets' moves on their rails by (rail, ticket), and
+    /// status bars easing. Unlike the rest, these don't keep the board
+    /// drawing: a rail asks for frames while one of its moves is on screen.
+    rail_spots: Option<HashMap<String, RailSpots>>,
+    rail_moves: HashMap<(String, String), RailMove>,
+    bars: HashMap<String, BarEase>,
+    /// TICKET-027: tickets carried to a rail by hand, which glide into
+    /// their place themselves rather than fade in.
+    carried_to: HashMap<String, String>,
 }
 
 impl Moments {
@@ -628,6 +924,8 @@ impl Moments {
         self.messages.retain(|m| within(&m.at, PULSE_MS));
         self.drawings.retain(|d| d.ms(now) < d.end_ms());
         self.transits.retain(|t| t.leg(now).is_some());
+        self.rail_moves.retain(|_, m| m.step(now).is_some());
+        self.bars.retain(|_, b| b.at(now).is_some());
     }
 
     /// Something is moving: the board wants the next frame.
@@ -696,6 +994,7 @@ impl Moments {
                 copy,
                 at,
                 ride_ms,
+                from: None,
             });
         }
     }
@@ -707,6 +1006,150 @@ impl Moments {
             rails.insert(ticket.to_owned(), rail.to_owned());
         }
         self.transits.retain(|t| t.ticket != ticket);
+        self.carried_to.insert(ticket.to_owned(), rail.to_owned());
+    }
+
+    /// RAIL-207: takes in where each rail draws its tickets now (after
+    /// [`Self::observe_transits`]), against the board seen last:
+    /// - a chip whose place in its rail changed glides there from where it
+    ///   was (or, mid-glide, from where it's drawn), unless the rail was
+    ///   laid out at another width (a resize, RAIL-206);
+    /// - a chip that became a bead folds into it: a ticket that finished,
+    ///   or one that moved on with no arrow; one riding an arrow folds as
+    ///   RAIL-111 says, from where its chip was;
+    /// - a ticket new on a rail that was there fades in where it lands,
+    ///   but not one riding an arrow in (it unfolds, RAIL-110) or carried
+    ///   there by hand (TICKET-027), nor a crowd at once;
+    /// - a status bar whose counts changed eases to its new widths.
+    ///
+    /// `still` (parity shots, reduced motion) moves nothing.
+    pub fn observe_rails(&mut self, rails: HashMap<String, RailSpots>, now: Instant, still: bool) {
+        let Some(before) = self.rail_spots.replace(rails) else {
+            return;
+        };
+        if still {
+            self.rail_moves.clear();
+            self.bars.clear();
+            return;
+        }
+        let Some(after) = self.rail_spots.as_ref() else {
+            return;
+        };
+        // TICKET-027: one carried by hand glides itself from where it was
+        // let go: nothing folds where it was, or fades in where it lands.
+        let carried = self.carried_to.clone();
+        let mut landed: Vec<String> = Vec::new();
+        let mut enters: Vec<(String, String)> = Vec::new();
+        for (rail, drawn) in after {
+            let Some(was) = before.get(rail) else { continue };
+            let same_width = (was.width - drawn.width).abs() < 0.5;
+            for (id, spot) in &drawn.spots {
+                let key = (rail.clone(), id.clone());
+                let kind = match (was.spots.get(id), spot) {
+                    // Beads glide too, as the Finished row makes room.
+                    (Some(Spot::Chip(a)), Spot::Chip(b)) | (Some(Spot::Bead(a)), Spot::Bead(b))
+                        if a != b && same_width =>
+                    {
+                        // Mid-glide, from where it's drawn now.
+                        let from = match self.rail_moves.get(&key).and_then(|m| m.step(now)) {
+                            Some(RailStep::Glide { from, e }) => lerp_rect(from, *a, f64::from(e)),
+                            _ => *a,
+                        };
+                        Some(Move::Glide(from))
+                    }
+                    (Some(Spot::Chip(_)), Spot::Bead(_)) if carried.contains_key(id) => None,
+                    (Some(Spot::Chip(a)), Spot::Bead(_)) => {
+                        let riding = self
+                            .transits
+                            .iter_mut()
+                            .find(|t| &t.ticket == id && &t.from_rail == rail && !t.copy);
+                        match riding {
+                            Some(t) => {
+                                t.from = Some(*a);
+                                None
+                            }
+                            None => Some(Move::Fold(*a)),
+                        }
+                    }
+                    (Some(Spot::Bead(_)), Spot::Chip(_)) => Some(Move::Enter),
+                    (None, _) => {
+                        let riding = self.transits.iter().any(|t| &t.ticket == id && &t.to_rail == rail);
+                        let by_hand = carried.get(id) == Some(rail);
+                        if by_hand {
+                            landed.push(id.clone());
+                        } else if !riding {
+                            enters.push(key.clone());
+                        }
+                        None
+                    }
+                    _ => None,
+                };
+                if let Some(kind) = kind {
+                    self.rail_moves.insert(key, RailMove { kind, at: now });
+                }
+            }
+            // RAIL-025: the bar eases from where it's drawn to its new widths.
+            let room = drawn.width - 2.0 * nodus_board::rails::stations::PAD;
+            if was.counts == drawn.counts {
+                continue;
+            }
+            let to = bar_spans(drawn.counts, room);
+            let from = match self.bars.get(rail) {
+                Some(b) if (b.room - room).abs() < 0.5 => b.at(now).or(Some(b.to)),
+                _ => bar_spans(was.counts, room),
+            };
+            match (from, to) {
+                (Some(from), Some(to)) if same_width => {
+                    self.bars.insert(
+                        rail.clone(),
+                        BarEase {
+                            room,
+                            from,
+                            to,
+                            at: now,
+                        },
+                    );
+                }
+                _ => {
+                    self.bars.remove(rail);
+                }
+            }
+        }
+        if enters.len() <= MAX_POPS {
+            for key in enters {
+                self.rail_moves.insert(
+                    key,
+                    RailMove {
+                        kind: Move::Enter,
+                        at: now,
+                    },
+                );
+            }
+        }
+        for id in landed {
+            self.carried_to.remove(&id);
+        }
+        // Moves on rails that are gone, or of tickets gone from them.
+        self.rail_moves
+            .retain(|(rail, id), _| after.get(rail).is_some_and(|r| r.spots.contains_key(id)));
+    }
+
+    /// RAIL-207: where `ticket` is in its move on `rail`; None once it's
+    /// simply in its place.
+    pub fn rail_step(&self, rail: &str, ticket: &str, now: Instant) -> Option<RailStep> {
+        self.rail_moves
+            .get(&(rail.to_owned(), ticket.to_owned()))
+            .and_then(|m| m.step(now))
+    }
+
+    /// RAIL-207: a rail's status bar's spans while they ease, in a bar
+    /// `room` wide; None once they're where its counts put them, or while
+    /// it's drawn at another width (resized mid-ease).
+    pub fn bar(&self, rail: &str, room: f64, now: Instant) -> Option<[(f64, f64); 5]> {
+        self.bars
+            .get(rail)
+            .filter(|b| (b.room - room).abs() < 0.5)
+            .and_then(|b| b.at(now))
     }
 
     /// RAIL-110: the ticket's transit, while it's under way.
@@ -1017,7 +1460,7 @@ mod tests {
         assert!(!m.active());
     }
 
-    fn ticket(id: &str, rail: &str, copied_from: Option<&str>) -> nodus_domain::BoardTicket {
+    fn ticket(id: &str, rail: &str, copied_from: Option<&str>) -> BoardTicket {
         serde_json::from_value(serde_json::json!({
             "id": id, "number": 1, "title": "T", "brief": "B", "source": { "kind": "you" },
             "rail": rail, "status": "waiting", "since": 0, "createdAt": 0, "copiedFrom": copied_from,
@@ -1033,7 +1476,7 @@ mod tests {
         .unwrap()
     }
 
-    fn rails(tickets: Vec<nodus_domain::BoardTicket>, links: Vec<nodus_domain::BoardLink>) -> BoardSnapshot {
+    fn rails(tickets: Vec<BoardTicket>, links: Vec<nodus_domain::BoardLink>) -> BoardSnapshot {
         BoardSnapshot {
             tickets,
             links,
@@ -1167,5 +1610,348 @@ mod tests {
         let (a, o) = ring_at(1.0);
         assert!((a - 360.0).abs() < 1e-6 && o.abs() < 1e-5);
         assert_eq!(pop_at(1.0), (1.0, 1.0));
+    }
+
+    fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
+        Rect { x, y, w, h }
+    }
+
+    /// One rail's drawing, `width` wide.
+    fn drawn(width: f64, spots: &[(&str, Spot)], counts: [usize; 5]) -> RailSpots {
+        RailSpots {
+            width,
+            spots: spots.iter().map(|(id, s)| ((*id).to_owned(), *s)).collect(),
+            counts,
+        }
+    }
+
+    fn on(rails: Vec<(&str, RailSpots)>) -> HashMap<String, RailSpots> {
+        rails.into_iter().map(|(id, r)| (id.to_owned(), r)).collect()
+    }
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    const UP: Rect = Rect {
+        x: 28.0,
+        y: 68.0,
+        w: 180.0,
+        h: 44.0,
+    };
+    const WORKING: Rect = Rect {
+        x: 232.0,
+        y: 68.0,
+        w: 180.0,
+        h: 84.0,
+    };
+    const BEAD: Rect = Rect {
+        x: 92.0,
+        y: 186.0,
+        w: 48.0,
+        h: 20.0,
+    };
+
+    #[test]
+    fn rail_207_a_ticket_glides_to_its_next_station_in_450_ms_eased_out() {
+        let mut m = Moments::default();
+        let now = Instant::now();
+        let up = drawn(424.0, &[("t", Spot::Chip(UP))], [0, 0, 0, 0, 1]);
+        m.observe_rails(on(vec![("r", up.clone())]), now, false);
+        assert_eq!(
+            m.rail_step("r", "t", now),
+            None,
+            "what was there when the board opened stays put"
+        );
+        let working = drawn(424.0, &[("t", Spot::Chip(WORKING))], [0, 0, 1, 0, 0]);
+        m.observe_rails(on(vec![("r", working.clone())]), now, false);
+        assert_eq!(m.rail_step("r", "t", now), Some(RailStep::Glide { from: UP, e: 0.0 }));
+        let Some(RailStep::Glide { e, .. }) = m.rail_step("r", "t", now + ms(225)) else {
+            panic!("still gliding halfway");
+        };
+        assert!((e - crate::theme::motion::ease_out(0.5)).abs() < 1e-4, "{e}");
+        assert!(e > 0.5, "eased out: more than half the way at half the time");
+        assert!(m.rail_step("r", "t", now + ms(449)).is_some());
+        assert_eq!(m.rail_step("r", "t", now + ms(450)), None);
+        // It doesn't keep the board drawing: its rail asks for frames.
+        assert!(!m.active());
+        m.tick(now + ms(450));
+        assert!(m.rail_moves.is_empty());
+    }
+
+    #[test]
+    fn rail_207_a_glide_changed_midway_sets_off_from_where_it_is() {
+        let mut m = Moments::default();
+        let now = Instant::now();
+        let checking = rect(436.0, 68.0, 180.0, 44.0);
+        m.observe_rails(
+            on(vec![("r", drawn(628.0, &[("t", Spot::Chip(UP))], [0; 5]))]),
+            now,
+            false,
+        );
+        m.observe_rails(
+            on(vec![("r", drawn(628.0, &[("t", Spot::Chip(WORKING))], [0; 5]))]),
+            now,
+            false,
+        );
+        let mid = now + ms(225);
+        let Some(RailStep::Glide { e, .. }) = m.rail_step("r", "t", mid) else {
+            panic!("gliding");
+        };
+        m.observe_rails(
+            on(vec![("r", drawn(628.0, &[("t", Spot::Chip(checking))], [0; 5]))]),
+            mid,
+            false,
+        );
+        assert_eq!(
+            m.rail_step("r", "t", mid),
+            Some(RailStep::Glide {
+                from: lerp_rect(UP, WORKING, f64::from(e)),
+                e: 0.0
+            })
+        );
+    }
+
+    #[test]
+    fn rail_028_a_resize_reflows_with_no_glide() {
+        let mut m = Moments::default();
+        let now = Instant::now();
+        let wide = rect(232.0, 68.0, 180.0, 44.0);
+        m.observe_rails(
+            on(vec![("r", drawn(424.0, &[("t", Spot::Chip(UP))], [0; 5]))]),
+            now,
+            false,
+        );
+        m.observe_rails(
+            on(vec![("r", drawn(628.0, &[("t", Spot::Chip(wide))], [0; 5]))]),
+            now,
+            false,
+        );
+        assert_eq!(m.rail_step("r", "t", now), None);
+    }
+
+    #[test]
+    fn rail_207_a_ticket_that_finishes_folds_into_its_bead_in_300_ms() {
+        let mut m = Moments::default();
+        let now = Instant::now();
+        m.observe_rails(
+            on(vec![(
+                "r",
+                drawn(424.0, &[("t", Spot::Chip(WORKING))], [0, 0, 1, 0, 0]),
+            )]),
+            now,
+            false,
+        );
+        m.observe_rails(
+            on(vec![("r", drawn(424.0, &[("t", Spot::Bead(BEAD))], [1, 0, 0, 0, 0]))]),
+            now,
+            false,
+        );
+        assert_eq!(
+            m.rail_step("r", "t", now),
+            Some(RailStep::Fold { from: WORKING, p: 0.0 })
+        );
+        let Some(RailStep::Fold { p, .. }) = m.rail_step("r", "t", now + ms(150)) else {
+            panic!("folding");
+        };
+        assert!((p - 0.5).abs() < 1e-4, "linear: {p}");
+        assert_eq!(m.rail_step("r", "t", now + ms(300)), None);
+        // Its title is gone in the first 120 ms; the bead comes in at the end.
+        let title = |at: f64| fold_at((at / FINISH_MS) as f32).0;
+        assert_eq!(title(0.0), 1.0);
+        assert!((title(60.0) - 0.5).abs() < 1e-4);
+        assert_eq!(title(120.0), 0.0);
+        assert_eq!(title(200.0), 0.0);
+        assert_eq!(fold_at(0.5).1, 0.0);
+        assert_eq!(fold_at(1.0).1, 1.0);
+    }
+
+    #[test]
+    fn rail_111_a_ticket_riding_an_arrow_folds_where_its_chip_was() {
+        let mut m = Moments::default();
+        let now = Instant::now();
+        let link = arrow("l", "code", "review");
+        m.observe_transits(
+            &rails(vec![ticket("t", "code", None)], vec![link.clone()]),
+            now,
+            false,
+            &|_| None,
+        );
+        m.observe_rails(
+            on(vec![
+                ("code", drawn(424.0, &[("t", Spot::Chip(WORKING))], [0; 5])),
+                ("review", drawn(424.0, &[], [0; 5])),
+            ]),
+            now,
+            false,
+        );
+        m.observe_transits(
+            &rails(vec![ticket("t", "review", None)], vec![link]),
+            now,
+            false,
+            &|_| Some(10.0),
+        );
+        m.observe_rails(
+            on(vec![
+                ("code", drawn(424.0, &[("t", Spot::Bead(BEAD))], [0; 5])),
+                ("review", drawn(424.0, &[("t", Spot::Chip(UP))], [0; 5])),
+            ]),
+            now,
+            false,
+        );
+        assert_eq!(m.transit("t").and_then(|t| t.from), Some(WORKING));
+        // Not a fold of its own, and it doesn't fade in where it arrives:
+        // it unfolds there (RAIL-110).
+        assert_eq!(m.rail_step("code", "t", now), None);
+        assert_eq!(m.rail_step("review", "t", now), None);
+    }
+
+    #[test]
+    fn rail_207_a_ticket_added_fades_in_but_not_one_carried_by_hand() {
+        let mut m = Moments::default();
+        let now = Instant::now();
+        m.observe_rails(
+            on(vec![("r", drawn(424.0, &[("a", Spot::Chip(UP))], [0; 5]))]),
+            now,
+            false,
+        );
+        m.carried("c", "r");
+        let next = drawn(
+            424.0,
+            &[
+                ("a", Spot::Chip(UP)),
+                ("b", Spot::Chip(rect(28.0, 122.0, 180.0, 44.0))),
+                ("c", Spot::Chip(rect(28.0, 176.0, 180.0, 44.0))),
+            ],
+            [0; 5],
+        );
+        m.observe_rails(
+            on(vec![
+                ("r", next),
+                ("new", drawn(424.0, &[("d", Spot::Chip(UP))], [0; 5])),
+            ]),
+            now,
+            false,
+        );
+        assert_eq!(m.rail_step("r", "b", now), Some(RailStep::Enter(0.0)));
+        let Some(RailStep::Enter(e)) = m.rail_step("r", "b", now + ms(110)) else {
+            panic!("fading in");
+        };
+        assert!(e > 0.5 && e < 1.0, "{e}");
+        assert_eq!(m.rail_step("r", "b", now + ms(220)), None);
+        assert_eq!(m.rail_step("r", "c", now), None, "it glides in itself (TICKET-027)");
+        assert!(m.carried_to.is_empty());
+        assert_eq!(m.rail_step("new", "d", now), None, "a new rail's tickets came with it");
+        assert_eq!(m.rail_step("r", "a", now), None);
+    }
+
+    #[test]
+    fn rail_207_reduced_motion_moves_nothing() {
+        let mut m = Moments::default();
+        let now = Instant::now();
+        m.observe_rails(
+            on(vec![("r", drawn(424.0, &[("t", Spot::Chip(UP))], [0, 0, 0, 0, 1]))]),
+            now,
+            true,
+        );
+        m.observe_rails(
+            on(vec![(
+                "r",
+                drawn(424.0, &[("t", Spot::Chip(WORKING))], [0, 0, 1, 0, 0]),
+            )]),
+            now,
+            true,
+        );
+        assert_eq!(m.rail_step("r", "t", now), None);
+        assert_eq!(m.bar("r", 384.0, now), None);
+    }
+
+    #[test]
+    fn rail_025_bar_spans_fill_the_bar_and_parts_without_tickets_are_none_wide() {
+        assert_eq!(bar_spans([0; 5], 384.0), None);
+        let spans = bar_spans([1, 0, 1, 0, 2], 384.0).unwrap();
+        // Three parts, two gaps: 380 to share, 4 each and the rest by count.
+        let free = 384.0 - 2.0 * outputs::STATUS_GAP - 3.0 * outputs::STATUS_MIN;
+        assert_eq!(spans[0], (0.0, 4.0 + free / 4.0));
+        assert_eq!(spans[1], (spans[0].1 + 2.0, 0.0), "checking: none, where it'd start");
+        assert_eq!(spans[2].0, spans[1].0);
+        assert!(
+            (spans[4].0 + spans[4].1 - 384.0).abs() < 1e-9,
+            "the last one ends at the bar's end"
+        );
+        assert_eq!(spans[3].1, 0.0);
+    }
+
+    #[test]
+    fn rail_207_the_status_bar_eases_to_its_new_widths_in_450_ms() {
+        let mut m = Moments::default();
+        let now = Instant::now();
+        let (before, after) = ([0, 0, 1, 0, 3], [1, 0, 1, 0, 2]);
+        m.observe_rails(on(vec![("r", drawn(424.0, &[], before))]), now, false);
+        m.observe_rails(on(vec![("r", drawn(424.0, &[], after))]), now, false);
+        let room = 424.0 - 40.0;
+        let (from, to) = (bar_spans(before, room).unwrap(), bar_spans(after, room).unwrap());
+        assert_eq!(m.bar("r", room, now), Some(from));
+        let half = m.bar("r", room, now + ms(225)).unwrap();
+        let e = f64::from(crate::theme::motion::ease_out(0.5));
+        assert!((half[4].1 - (from[4].1 + (to[4].1 - from[4].1) * e)).abs() < 1e-6);
+        assert!(half[0].1 > 0.0 && half[0].1 < to[0].1, "finished grows from nothing");
+        assert_eq!(m.bar("r", room, now + ms(450)), None, "then it's drawn from its counts");
+        assert_eq!(m.bar("r", room + 50.0, now), None, "resized: no ease");
+    }
+
+    fn need(id: &str, status: &str, needs: &[&str], passed: &[&str]) -> BoardTicket {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "number": 1, "title": "T", "brief": "B", "source": { "kind": "you" },
+            "rail": "r", "status": status, "since": 0, "createdAt": 0, "needs": needs, "passed": passed,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn rail_199_the_ticket_what_it_waits_on_and_what_waits_on_it_stay_lit() {
+        let made = vec![
+            need("a", "working", &[], &[]),
+            need("b", "waiting", &["a"], &[]),
+            need("c", "waiting", &["b"], &[]),
+            need("d", "done", &["a"], &["r"]),
+            need("e", "waiting", &[], &[]),
+            need("f", "done", &[], &["r"]),
+            need("g", "waiting", &["f"], &[]),
+        ];
+        let tickets = Tickets::new(&made);
+        let set = |id: &str| {
+            let mut v: Vec<String> = lit(&tickets, tickets.get(id).unwrap()).into_iter().collect();
+            v.sort();
+            v
+        };
+        assert_eq!(set("b"), ["a", "b", "c"], "its unmet need, and what waits on it");
+        assert_eq!(set("a"), ["a", "b"], "a done one that needed it doesn't");
+        assert_eq!(set("g"), ["g"], "a need met here isn't waited on");
+        assert_eq!(set("e"), ["e"]);
+        assert_eq!(set("d"), ["d"], "a bead pointed at waits on nothing");
+    }
+
+    #[test]
+    fn rail_199_the_rest_fade_to_28_percent_over_120_ms_and_back() {
+        let mut l = Lights::default();
+        let now = Instant::now();
+        assert_eq!(l.level("r", "t", 1.0, now, false), (1.0, false));
+        assert_eq!(l.level("r", "t", DIM, now, false), (1.0, true), "sets off from full");
+        let (half, easing) = l.level("r", "t", DIM, now + ms(60), false);
+        assert!(easing && half < 1.0 && half > DIM, "{half}");
+        assert_eq!(l.level("r", "t", DIM, now + ms(120), false), (DIM, false));
+        // Back up from where it is, over the same 120 ms.
+        let back = now + ms(200);
+        assert_eq!(l.level("r", "t", 1.0, back, false), (DIM, true));
+        assert_eq!(l.level("r", "t", 1.0, back + ms(120), false), (1.0, false));
+        assert!(l.fades.is_empty(), "lit again, it's forgotten");
+        // Reduced motion: straight there, nothing easing.
+        assert_eq!(l.level("r", "t", DIM, back, true), (DIM, false));
+        assert_eq!(l.level("r", "t", DIM, back + ms(1), false), (DIM, false));
+        assert_eq!(l.level("r", "t", 1.0, back, true), (1.0, false));
+        l.level("r", "gone", DIM, back, true);
+        l.tidy("r", &HashSet::new());
+        assert!(l.fades.is_empty());
     }
 }

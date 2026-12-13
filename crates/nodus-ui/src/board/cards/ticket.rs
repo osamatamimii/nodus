@@ -446,6 +446,15 @@ pub struct ChipLook {
     /// RAIL-043, RAIL-200: its size in its station, 180 wide; None for a
     /// loose one's 124×44 (TICKET-031) or one in a view's tray.
     pub size: Option<(f32, f32)>,
+    /// RAIL-207: its frame's size while it glides between stations, its
+    /// insides already laid out for `size`, where it's going.
+    pub frame: Option<(f32, f32)>,
+    /// RAIL-207: what it folds down to, at its middle: its bead's size as
+    /// it finishes; None for its ID pill (RAIL-110).
+    pub fold_to: Option<(f32, f32)>,
+    /// RAIL-207: how much of its mark, title and perforation shows while it
+    /// folds; None for as the fold has it, gone halfway (RAIL-111).
+    pub rest: Option<f32>,
 }
 
 /// RAIL-198: one of a waiting ticket's unmet needs, as its `after` tag
@@ -537,7 +546,10 @@ pub fn rail_chip(
     let e = look.fold.clamp(0.0, 1.0);
     let lerp = |a: f32, b: f32| a + (b - a) * e;
     let (cw, ch) = look.size.unwrap_or(LOOSE);
-    let (w, h) = (lerp(cw, PILL_W), lerp(ch, PILL_H));
+    // RAIL-207: the frame glides between sizes; it folds to its pill or bead.
+    let (fw, fh) = look.frame.unwrap_or((cw, ch));
+    let (to_w, to_h) = look.fold_to.unwrap_or((PILL_W, PILL_H));
+    let (w, h) = (lerp(fw, to_w), lerp(fh, to_h));
     let working = ch > LOOSE.1 + 0.5;
     let mark = status_mark(&ticket.id, ticket.status, z, t, window, cx);
     let bar = checks_bar(ticket, (cw, ch), t, window, cx);
@@ -550,9 +562,9 @@ pub fn rail_chip(
     );
     let tag = (!after.is_empty()).then(|| after_tag(after, room, t, window));
     // The stub's middle, sliding to the pill's as it folds.
-    let label_cx = lerp(STUB_W / 2.0, cw / 2.0);
-    let label_top = lerp(22.0, (ch - 14.0) / 2.0);
-    let rest = (1.0 - 2.0 * e).max(0.0);
+    let label_cx = lerp(STUB_W / 2.0, fw / 2.0);
+    let label_top = lerp(22.0, (fh - 14.0) / 2.0);
+    let rest = look.rest.unwrap_or((1.0 - 2.0 * e).max(0.0));
     // RAIL-048's ring fades out over its second; a selected chip's stays.
     let ring_alpha = if look.selected {
         Some(1.0)
@@ -564,8 +576,8 @@ pub fn rail_chip(
             .absolute()
             .left(fu(-3.))
             .top(fu(-3.))
-            .w(fu(cw + 6.))
-            .h(fu(ch + 6.))
+            .w(fu(fw + 6.))
+            .h(fu(fh + 6.))
             .rounded(fu(11.))
             .border(fu(2.))
             .border_color(Rgba {
@@ -573,7 +585,7 @@ pub fn rail_chip(
                 ..t.accent
             })
     });
-    let perforation = (0..((ch - 2.0 * PERF_INSET) / 4.0) as usize).map(|i| {
+    let perforation = (0..((fh - 2.0 * PERF_INSET) / 4.0) as usize).map(|i| {
         div()
             .absolute()
             .left(fu(STUB_W))
@@ -591,11 +603,11 @@ pub fn rail_chip(
         .child(
             div()
                 .absolute()
-                .left(fu((cw - w) / 2.0))
-                .top(fu((ch - h) / 2.0))
+                .left(fu((fw - w) / 2.0))
+                .top(fu((fh - h) / 2.0))
                 .w(fu(w))
                 .h(fu(h))
-                .rounded(fu(lerp(8.0, PILL_H / 2.0)))
+                .rounded(fu(lerp(8.0, to_h / 2.0)))
                 .bg(t.bg_elevated)
                 .border(fu(1.))
                 .border_color(t.border)

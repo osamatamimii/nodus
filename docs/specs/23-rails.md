@@ -428,7 +428,7 @@ Changed after 1.0.60 (T-216): this section was `The diagram`. The look was settl
   - A ticket with unmet needs (RAIL-050) shows its title on 1 line, and under it its `after` tag: `after ● T-43 ● T-42` (11/14, `text_tertiary`). There's a ● and a number for each unmet need, wherever that ticket is, in the order of its `needs`. What doesn't fit is cut with `…`.
   - Each ● is a 6-unit dot in that need's status colour (RAIL-045): `text_tertiary` waiting, `status_working` working or checking, `status_waiting` needing you. It's still: it doesn't breathe or pulse.
   - The chip is drawn at 55% (RAIL-046). A need the brain set reads the same (RAIL-128).
-- **RAIL-199** Added after 1.0.60 (T-216). **Lighting.** While the pointer is on a ticket's chip or bead, or a chip is lifted (TICKET-026), three things stay lit: that ticket, the unmet needs it waits on, and the tickets not yet done that need it. Every other chip and bead on the rail fades to 28% over 120 ms. They come back over 120 ms when the pointer leaves or the chip is let go.
+- **RAIL-199** Added after 1.0.60 (T-216). **Lighting.** While the pointer is on a ticket's chip or bead, or a chip is lifted (TICKET-026), three things stay lit: that ticket, the unmet needs it waits on, and the tickets not yet done that need it. Every other chip and bead on the rail fades to 28% over 120 ms. They come back over 120 ms when the pointer leaves or the chip is let go. The dashed chips of tickets being prepared (TICKET-066) fade with them; other rails stay as they are. A chip that glides away from under the pointer (RAIL-207) stops lighting once the pointer isn't on it, though no leave comes. While the OS asks for reduced motion the fade is at once, and the lighting still works. Code: `moments::lit`, the fades in `moments::Lights` (`RailsUi.lights`), drawn in `cards/rail.rs`; the driver's `rails-ui` gives each chip's and bead's `light`.
 - **RAIL-200** Added after 1.0.60 (T-216). **A working chip** is 180×84.
   - Its stub has the status mark, `T-41`, and under them how long it has been working, since it last became `working`: `12m`, `1h 4m` (10/12, tabular figures, `text_tertiary`).
   - The body has the title (RAIL-044), then the live step, then the PR line.
@@ -460,15 +460,16 @@ Changed after 1.0.60 (T-216): this section was `The diagram`. The look was settl
   - A resize isn't undone: a rail the user makes narrower than its stations stays so, and stacks.
   - A read-only board's rails don't widen.
 - **RAIL-207** Added after 1.0.60 (T-216). **Motion.**
-  - A ticket that moves to the next station glides there, 450 ms, ease-out.
-  - A ticket that finishes folds into its bead, 300 ms, its title fading out in the first 120 ms.
-  - A ticket added fades in where it lands, as `nodus-enter` does (15 MOTION-036).
+  - A ticket that moves to the next station glides there, 450 ms, ease-out, from where it was drawn (mid-glide, from where it is), its frame easing to its new size (44 to Working's 84) with its insides laid out for where it's going. Chips that reflow as it leaves (Up next closing up) and beads the Finished row makes room for glide too. A rail laid out at another width than before (a resize, RAIL-028; RAIL-206's widening) reflows at once.
+  - A ticket that finishes folds into its bead, 300 ms: its chip shrinks from where it was to the bead's size at the bead's place, its mark, title and perforation gone in the first 120 ms, `T-41` sliding to the middle, and the bead itself coming in over the last 90 ms. A ticket that moves on with no arrow (RAIL-113) folds into its place's dashed bead the same way; one carried to another rail by hand (TICKET-027) doesn't fold, as it glides itself.
+  - A ticket added fades in where it lands, as `nodus-enter` does (15 MOTION-036): 220 ms, ease-out, rising 4 units. So does one whose bead becomes a chip again. Not one riding an arrow in (it unfolds, RAIL-110), one carried in by hand, one on a rail that's new with it, or more than 40 at once.
   - When the live step changes (RAIL-200), the old line is swapped for the new one, which fades in rising 3 units, 240 ms.
-  - A status bar segment's width eases, 450 ms (RAIL-025).
+  - A status bar segment's width eases, 450 ms, ease-out (RAIL-025), from where it's drawn; a state that gains its first ticket grows from nothing where it starts, and one that loses its last shrinks to nothing. Resized meanwhile, the bar is drawn from its counts.
   - Lighting fades the others to 28%, 120 ms (RAIL-199).
-  - A ticket moving between rails goes as before (RAIL-110…RAIL-113): it folds to its pill, rides the arrow, and unfolds into the next rail's Up next.
+  - A ticket moving between rails goes as before (RAIL-110…RAIL-113): it folds to its pill where its chip was (its station's size, 180×84 from Working), rides the arrow, and unfolds into its place on the next rail.
   - Ambient motion stays near invisible: the edge light (RAIL-202) is the only loop besides the status dots.
   - When the OS asks for reduced motion, each of these jumps to its end.
+  - Only what's on screen asks for frames: a rail asks for the next one only while one of its chips or beads on screen glides, folds, fades in or changes its light, its bar eases, or a ring fades (RAIL-048); the driver's `rails-ui` says whether its last drawing asked (`frames`). With nothing moving on it, it asks for none. Code: `moments.rs` (`observe_rails` on each rebuild with each rail's `RailSpots`, `rail_step`, `bar`, `bar_spans`), `cards/rail.rs`, `cards/ticket.rs` (`ChipLook.frame`, `fold_to`, `rest`).
 
 ## Order
 

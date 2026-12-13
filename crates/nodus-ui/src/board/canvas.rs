@@ -799,6 +799,23 @@ impl BoardCanvas {
             .collect();
         self.moments
             .observe_transits(&board, Instant::now(), still, &|id| lengths.get(id).copied());
+        // RAIL-207: tickets moving between stations, into beads and onto
+        // rails, and status bars changing.
+        let tickets = nodus_board::rails::order::Tickets::new(&board.tickets);
+        let spots: HashMap<String, super::moments::RailSpots> = board
+            .rails
+            .iter()
+            .filter_map(|rail| {
+                let w = self.node(&rail.id)?.size.w;
+                let laid = nodus_board::rails::stations::layout_with(
+                    &nodus_domain::BoardRail { w, ..rail.clone() },
+                    &tickets,
+                    extras.get(&rail.id).copied().unwrap_or_default(),
+                );
+                Some((rail.id.clone(), super::moments::RailSpots::of(&laid, rail, &tickets)))
+            })
+            .collect();
+        self.moments.observe_rails(spots, Instant::now(), still);
         // RAIL-206: old rails narrower than their stations widen to fit.
         self.fit_rails(&board, cx);
         self.sync_selection(cx);
