@@ -47,6 +47,13 @@ pub const PAIR_A_PHONE: Slide = Slide {
 pub const SLIDES: &[Slide] = &[
     PAIR_A_PHONE,
     Slide {
+        version: "1.0.64",
+        title: "Nodus counts what gets used",
+        text: "Which features, never what you type, your code or files. Settings › Privacy turns it off.",
+        light: shot!("1.0.64-counting-light"),
+        dark: shot!("1.0.64-counting-dark"),
+    },
+    Slide {
         version: "1.0.62",
         title: "Work carries on",
         text: "After a dropped connection, sessions continue on their own. Rail tickets don’t lose a try.",
