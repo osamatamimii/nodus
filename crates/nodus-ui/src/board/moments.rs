@@ -59,6 +59,8 @@ pub const BAR_MS: f64 = 450.0;
 /// RAIL-199: what isn't lit fades to this, and back, over `LIGHT_MS`.
 pub const DIM: f32 = 0.28;
 pub const LIGHT_MS: f64 = 120.0;
+/// RAIL-207: a working chip's new live step fades in, rising, over this.
+pub const STEP_MS: f64 = 240.0;
 /// A run this long gets the ring when it finishes (MOTION-031).
 const LONG_RUN: Duration = Duration::from_secs(30);
 /// What Claude made this recently is drawn; older (⌘Z bringing it back, a
@@ -540,6 +542,46 @@ impl Lights {
     /// a ticket that left a rail while dimmed doesn't keep its fade.
     pub fn tidy(&mut self, rail: &str, drawn: &HashSet<String>) {
         self.fades.retain(|(r, key), _| r != rail || drawn.contains(key));
+    }
+}
+
+/// RAIL-207: each working chip's live step as last drawn, by its ticket:
+/// the rail it was on, the step, and since when it has said that.
+#[derive(Default)]
+pub struct StepFades {
+    seen: HashMap<String, (String, String, Instant)>,
+}
+
+impl StepFades {
+    /// How far `text`, ticket `id`'s live step on `rail` at `now`, has
+    /// faded in (0…1, eased out), and whether it still is. One seen for
+    /// the first time, or on another rail, is in already: only a change
+    /// fades in. At once when `instant` (reduced motion).
+    pub fn at(&mut self, rail: &str, id: &str, text: &str, now: Instant, instant: bool) -> (f32, bool) {
+        let long_ago = now.checked_sub(Duration::from_secs(1)).unwrap_or(now);
+        let since_at = if let Some((on, was, at)) = self.seen.get_mut(id) {
+            if on != rail {
+                (*on, *was, *at) = (rail.to_owned(), text.to_owned(), long_ago);
+            } else if was != text {
+                (*was, *at) = (text.to_owned(), now);
+            }
+            *at
+        } else {
+            self.seen
+                .insert(id.to_owned(), (rail.to_owned(), text.to_owned(), long_ago));
+            long_ago
+        };
+        let p = since(since_at, now) / STEP_MS;
+        if instant || p >= 1.0 {
+            return (1.0, false);
+        }
+        (crate::theme::motion::ease_out(p as f32), true)
+    }
+
+    /// Forgets a rail's chips that weren't drawn working: one that works
+    /// again later starts with its step in.
+    pub fn tidy(&mut self, rail: &str, drawn: &HashSet<String>) {
+        self.seen.retain(|id, (on, _, _)| on != rail || drawn.contains(id));
     }
 }
 
@@ -1953,5 +1995,28 @@ mod tests {
         l.level("r", "gone", DIM, back, true);
         l.tidy("r", &HashSet::new());
         assert!(l.fades.is_empty());
+    }
+
+    #[test]
+    fn rail_207_a_new_live_step_fades_in_over_240_ms() {
+        let mut s = StepFades::default();
+        let now = Instant::now();
+        // The step a chip first shows is in already.
+        assert_eq!(s.at("r", "t", "Read rail.rs", now, false), (1.0, false));
+        assert_eq!(s.at("r", "t", "Read rail.rs", now + ms(10), false), (1.0, false));
+        // A new one fades in from nothing.
+        let changed = now + ms(100);
+        assert_eq!(s.at("r", "t", "Bash cargo test", changed, false), (0.0, true));
+        let (half, fading) = s.at("r", "t", "Bash cargo test", changed + ms(120), false);
+        assert!(fading && half > 0.5 && half < 1.0, "{half}");
+        assert_eq!(
+            s.at("r", "t", "Bash cargo test", changed + ms(240), false),
+            (1.0, false)
+        );
+        // Reduced motion: in at once.
+        assert_eq!(s.at("r", "t", "Edit rail.rs", changed + ms(300), true), (1.0, false));
+        // One no longer drawn working is forgotten, so it starts in again.
+        s.tidy("r", &HashSet::new());
+        assert_eq!(s.at("r", "t", "Edit ticket.rs", changed + ms(400), false), (1.0, false));
     }
 }

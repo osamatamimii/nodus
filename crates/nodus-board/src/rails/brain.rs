@@ -539,6 +539,7 @@ impl Board {
         let (project_id, rail) = self.brain_for(brain, "retry_ticket")?;
         let asked = arg(args, "ticket").unwrap_or_default();
         let note = arg(args, "note").filter(|n| !n.is_empty());
+        let now = self.now();
         let retry = self.store.update(|state| {
             let board = state.board_mut(&project_id);
             let ticket = on_rail(board, &rail.id, asked)?.clone();
@@ -563,7 +564,7 @@ impl Board {
             let answer = json!({ "ok": true, "ticket": label });
             match session {
                 Some(session_id) => {
-                    t.status = TicketStatus::Working;
+                    t.set_working(now);
                     t.tries = 2;
                     let ticket_id = ticket.id.clone();
                     Ok((

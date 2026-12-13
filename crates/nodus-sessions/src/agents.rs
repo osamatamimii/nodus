@@ -15,7 +15,9 @@
 //!
 //! Ports `src/main/agents.ts`. The line helpers it shares with discovery.ts
 //! (`readLines`, `assistantParts`, `describeToolUse`, `messageText`,
-//! `isTaskNotification`, `timeOf`, `truncate`) are nodus-transcripts'.
+//! `isTaskNotification`, `timeOf`, and the reply line, HOST-191) are
+//! nodus-transcripts', which reads a session's own steps the same way
+//! (03 SESS-224).
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -27,12 +29,12 @@ use nodus_domain::{AgentInfo, SessionCard, SessionKind, SessionStatus};
 use nodus_platform::files::{open_owned, owner_of};
 use nodus_transcripts::paths::mtime_ms;
 use nodus_transcripts::{
-    Json, assistant_parts, describe_tool_use, is_task_notification, message_text, read_lines, time_of, truncate,
+    Json, assistant_parts, describe_tool_use, is_task_notification, message_text, read_lines, reply_line, time_of,
 };
 use serde_json::Value;
 
 use crate::hooks::{Clock, StatusMachine};
-use crate::jsvalue::{get, is_space, path as json_path, str_of, string, trim, truthy};
+use crate::jsvalue::{get, path as json_path, str_of, string, trim, truthy};
 
 pub use nodus_transcripts::{AgentFile, is_agent_id};
 
@@ -418,46 +420,6 @@ fn apply_line(s: &mut AgentParse, line: &Json, clock: &dyn Clock) {
     }
 }
 
-/// HOST-191: first line of a reply, without the Markdown headings agents
-/// like to open their reports with.
-fn reply_line(text: &str) -> String {
-    let lines: Vec<&str> = text
-        .split('\n')
-        .filter(|line| !trim(line).is_empty() && !is_heading(line))
-        .collect();
-    let joined = lines.join(" ");
-    let kept = if joined.is_empty() { text } else { &joined };
-    truncate(&strip_emphasis(kept), 200)
-}
-
-/// `/^\s{0,3}#{1,6}\s/`
-fn is_heading(line: &str) -> bool {
-    let indent = line.chars().take_while(|&c| is_space(c)).count();
-    if indent > 3 {
-        return false;
-    }
-    let rest: String = line.chars().skip(indent).collect();
-    let hashes = rest.chars().take_while(|&c| c == '#').count();
-    (1..=6).contains(&hashes) && rest.chars().nth(hashes).is_some_and(is_space)
-}
-
-/// `.replace(/(\*\*|__|`)/g, '')`
-fn strip_emphasis(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(c) = rest.chars().next() {
-        if rest.starts_with("**") || rest.starts_with("__") {
-            rest = &rest[2..];
-        } else if c == '`' {
-            rest = &rest[1..];
-        } else {
-            out.push(c);
-            rest = &rest[c.len_utf8()..];
-        }
-    }
-    out
-}
-
 /// The ids in `/<task-id>([^<]+)<\/task-id>/g`, untrimmed.
 fn task_ids(text: &str) -> Vec<&str> {
     const OPEN: &str = "<task-id>";
@@ -511,18 +473,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn reply_lines_drop_headings_and_emphasis() {
-        assert_eq!(reply_line("# Report\n\n**Done** with `tests`"), "Done with tests");
-        assert_eq!(reply_line("# Only a heading"), "# Only a heading");
-        assert_eq!(
-            reply_line("####### Seven\n    # Four spaces\n   # Three"),
-            "####### Seven # Four spaces"
-        );
-        assert_eq!(reply_line("***bold*** and ____"), "*bold* and");
-        assert_eq!(reply_line("#\tTabbed\nkept"), "kept");
-    }
 
     #[test]
     fn finds_task_ids_as_the_regex_does() {

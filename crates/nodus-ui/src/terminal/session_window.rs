@@ -886,6 +886,7 @@ mod tests {
                 created_at: 1.0,
                 updated_at: updated,
                 transcript_path: String::new(),
+                steps: Vec::new(),
             }),
             status: SessionStatus::Done,
             live: false,

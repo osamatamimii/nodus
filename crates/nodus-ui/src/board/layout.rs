@@ -460,6 +460,7 @@ mod tests {
             created_at: 0.0,
             updated_at: 2.0,
             transcript_path: String::new(),
+            steps: Vec::new(),
         });
         assert_eq!(stack_rank(&a), 3.0);
     }

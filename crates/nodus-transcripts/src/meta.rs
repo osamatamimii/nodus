@@ -10,14 +10,16 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use indexmap::IndexMap;
-use nodus_domain::SessionMeta;
 use nodus_domain::js::{self, utf16_len};
 use nodus_domain::json::number_to_string;
+use nodus_domain::{SessionMeta, SessionStep};
 use nodus_platform::files::open_owned;
 use serde_json::Value;
 
 use crate::lines::{Json, read_lines};
-use crate::parse::{assistant_parts, prompt_full, prompt_summary, time_of, truncate, user_text};
+use crate::parse::{
+    assistant_parts, describe_tool_use, prompt_full, prompt_summary, reply_line, time_of, truncate, user_text,
+};
 use crate::paths::{list_session_files, mtime_ms};
 use crate::peers::Peers;
 use crate::prs::OpenedPrs;
@@ -68,6 +70,8 @@ struct ParseState {
     updated_at: Option<f64>,
     peers: Peers,
     prs: OpenedPrs,
+    /// Its latest steps, oldest first (23 RAIL-200).
+    steps: Vec<SessionStep>,
 }
 
 impl ParseState {
@@ -164,6 +168,16 @@ impl ParseState {
                 if !parts.text.is_empty() || !parts.tools.is_empty() {
                     self.has_assistant = true;
                 }
+                // SESS-224: its steps, each tool call, else what it said.
+                if parts.uses.is_empty() {
+                    if !parts.text.is_empty() {
+                        self.step(None, Some(reply_line(&parts.text)));
+                    }
+                } else {
+                    for call in parts.uses.iter().map(describe_tool_use) {
+                        self.step(Some(call.name), call.detail);
+                    }
+                }
                 if parts.text.is_empty() {
                     return;
                 }
@@ -179,6 +193,13 @@ impl ParseState {
             }
             _ => {}
         }
+    }
+
+    /// SESS-224: a step, the latest; only the last few are kept.
+    fn step(&mut self, tool: Option<String>, activity: Option<String>) {
+        self.steps.push(SessionStep { tool, activity });
+        let over = self.steps.len().saturating_sub(SessionStep::KEPT);
+        self.steps.drain(..over);
     }
 
     /// SESS-034: the first user or assistant line with a boolean flag settles it.
@@ -218,6 +239,7 @@ impl ParseState {
             created_at: self.created_at.unwrap_or(mtime),
             updated_at: self.updated_at.unwrap_or(mtime),
             transcript_path: file.to_string_lossy().into_owned(),
+            steps: self.steps.clone(),
         };
         DiscoveredSession {
             meta,
@@ -393,6 +415,63 @@ mod tests {
         assert_eq!(meta.transcript_path, file.to_string_lossy());
         assert!(found.eligible && found.has_content);
         assert_eq!(found.last_prompt_at, Some(date_ms(8)));
+    }
+
+    /// SESS-224: the last 3 steps, each tool call in its line's order, a
+    /// reply as its first line; kept as the transcript grows.
+    #[test]
+    fn keeps_its_latest_steps() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let file = dir.path().join(format!("{ID}.jsonl"));
+        let tools = |s: u32, uses: Value| json!({ "type": "assistant", "timestamp": ts(s), "message": { "id": format!("t{s}"), "content": uses } });
+        let step = |tool: Option<&str>, activity: &str| SessionStep {
+            tool: tool.map(str::to_owned),
+            activity: Some(activity.to_owned()),
+        };
+        write_lines(
+            &file,
+            &[
+                prompt("Fix the rail", 1),
+                tools(
+                    2,
+                    json!([{ "type": "tool_use", "name": "Grep", "input": { "pattern": "rail_chip" } }]),
+                ),
+            ],
+        );
+        let cache = MetaCache::new(None);
+        assert_eq!(
+            cache.read_session(ID, &file).unwrap().meta.steps,
+            [step(Some("Grep"), "rail_chip")]
+        );
+        append(
+            &file,
+            &format!(
+                "{}\n{}\n",
+                tools(
+                    3,
+                    json!([
+                        { "type": "tool_use", "name": "Read", "input": { "file_path": "/repo/src/ticket.rs" } },
+                        { "type": "tool_use", "name": "Bash", "input": { "command": "cargo test" } }
+                    ])
+                ),
+                reply("## Done\n\nThe **chip** is alive", "m4", 4),
+            ),
+        );
+        let grown = cache.read_session(ID, &file).unwrap();
+        assert_eq!(
+            grown.meta.steps,
+            [
+                step(Some("Read"), "ticket.rs"),
+                step(Some("Bash"), "cargo test"),
+                step(None, "The chip is alive"),
+            ]
+        );
+        assert_eq!(grown, read(&file), "as a fresh parse reads it");
+        // Kept only while there are any.
+        let json = serde_json::to_value(&grown.meta).unwrap();
+        assert_eq!(json["steps"][2], json!({ "activity": "The chip is alive" }));
+        write_lines(&file, &[prompt("Hi", 1)]);
+        assert!(serde_json::to_value(&read(&file).meta).unwrap().get("steps").is_none());
     }
 
     /// 16 CHAT-062: a message sent with `@` mentions names the session by
@@ -618,6 +697,7 @@ mod tests {
             created_at: 1.0,
             updated_at: 1_700_000_000_000.5,
             transcript_path: String::new(),
+            steps: Vec::new(),
         };
         assert_eq!(meta_signature(&meta), "T|3|1700000000000.5||3");
         let bare = SessionMeta {

@@ -1040,6 +1040,7 @@ impl Board {
         ticket_id: &str,
         note: Option<&str>,
     ) -> Result<Option<Retry>, BoardError> {
+        let now = self.now();
         let retry = self.store.update(|state| {
             let board = state.board_mut(project_id);
             let Some(ticket) = board.tickets.get(ticket_id).cloned() else {
@@ -1064,7 +1065,7 @@ impl Board {
             t.reason = None;
             match session {
                 Some(session_id) => {
-                    t.status = TicketStatus::Working;
+                    t.set_working(now);
                     t.tries = 1;
                     // RAIL-064: the try is judged by its own report.
                     t.report = None;

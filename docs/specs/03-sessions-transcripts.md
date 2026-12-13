@@ -99,6 +99,7 @@ Everything here is UI-free and lands in `nodus-sessions`, `nodus-transcripts` an
 - **SESS-047 · Time fallback** — `createdAt`/`updatedAt` fall back to the file's mtime in ms (which may be fractional) when no line had a timestamp. `transcriptPath` is the file.
 - **SESS-048 · Eligible** — A session is eligible for import when its sidechain flag is not `true`, it has at least one prompt, and `hasAssistant`.
 - **SESS-049 · Has content** — `hasContent` = at least one prompt, or a custom title, or an AI title. Cards only carry `meta` when `hasContent`.
+- **SESS-224 · Latest steps** (added after 1.0.63, 23 RAIL-200) — `steps` is the session's last 3 steps, oldest first, read as 02 HOST-197 reads an agent's: each tool call of an `assistant` line, in order, is `{ tool: <its name>, activity: <describeToolUse's detail> }`, and a line with text and no tool calls is `{ activity: <its first line> }` (02 HOST-191's reply line). Absent with none. A rail's working chip shows the last as its live step, and its peek all three (23 RAIL-200, RAIL-203). It comes with the meta in a server's board snapshot too (spec 18).
 - **SESS-050 · Scan** — `scanRepo(repoPath)` returns, in directory order (see SESS-005), every session file whose metadata could be read, keyed by session id, with `{ meta, eligible, hasContent, lastPromptAt }`.
 - **SESS-051 · Meta signature** — `metaSignature(meta)` = `[title, messageCount, updatedAt, gitBranch, lastAssistantText?.length].join('|')` (missing values become empty strings).
 - **SESS-052 · Empty session** — `isEmptySession(meta)` is true when there is no meta, or it has neither `firstPrompt` nor `lastAssistantText` (nothing typed, slash commands aside, and no reply).
@@ -993,6 +994,7 @@ Cross-domain dependencies: 01 (store `getBoard`/`getProject`/`save`, env `spawnE
 - [x] SESS-221 Local git panels follow a selected worktree card
 - [x] SESS-222 A fork: the conversation up to a message, copied and resumed (added after 1.0.25)
 - [x] SESS-223 A worktree another card still has stays
+- [x] SESS-224 A session's latest steps in its meta (added after 1.0.63)
 - [x] SESS-183 Yield
 - [x] SESS-184 Searchable documents
 - [x] SESS-185 Tool documents

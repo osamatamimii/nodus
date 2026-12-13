@@ -129,6 +129,7 @@ fn card(id: &str, title: &str, status: SessionStatus, minutes: f64, last: &str) 
             created_at: at - 20.0 * MINUTE,
             updated_at: at,
             transcript_path: format!("/Users/example/.claude/projects/{id}.jsonl"),
+            steps: Vec::new(),
         }),
         status,
         live: status != SessionStatus::Done,

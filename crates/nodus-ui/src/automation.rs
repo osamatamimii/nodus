@@ -100,10 +100,15 @@
 //!                                                  (its last drawing asked for the next frame,
 //!                                                  RAIL-207), wells:
 //!                                                  [{station, count, cols, box, label}], tickets:
-//!                                                  [{id, station, index, box, light}], beads: [{id,
-//!                                                  movedTo, box, light}], preparing: [box]}]
+//!                                                  [{id, station, index, box, light, live}], beads:
+//!                                                  [{id, movedTo, box, light}], preparing: [box]}]
 //!                                                  (RAIL-197's as drawn, boxes {x, y, w, h};
-//!                                                  light 1, or 0.28 dimmed, RAIL-199)}
+//!                                                  light 1, or 0.28 dimmed, RAIL-199; live a
+//!                                                  working chip's {time, step, waiting, stepIn,
+//!                                                  prs: [{label, checks}], edgeLight: its lap's
+//!                                                  phase | null} | null, RAIL-200…RAIL-202),
+//!                                                  peek: {ticket, lines, waiting, x, y, w} | null
+//!                                                  (RAIL-203's as drawn)}
 //! {"cmd":"bar"}                                   the board's prompt bar as last drawn (points):
 //!                                                  {text, target, into, open, focused, sending,
 //!                                                  takes, attached: [chips, BAR-046], pill: {x, y,

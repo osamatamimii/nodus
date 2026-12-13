@@ -49,7 +49,7 @@ pub use meta::{DiscoveredSession, MetaCache, meta_signature};
 pub use naming::{NamingError, NamingKind, NamingSource, name_section};
 pub use parse::{
     AssistantParts, HANDBACK_TOOL, UserText, assistant_parts, describe_tool_use, is_task_notification, message_text,
-    prompt_full, time_of, tool_name, truncate, user_text,
+    prompt_full, reply_line, time_of, tool_name, truncate, user_text,
 };
 pub use paths::{
     AgentFile, SessionFile, agents_signature, encode_repo_path, is_agent_id, list_agent_files, list_agent_files_in,

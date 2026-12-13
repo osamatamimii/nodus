@@ -894,6 +894,20 @@ impl BoardTicket {
     pub fn latest_session(&self) -> Option<&str> {
         self.sessions.last().map(String::as_str)
     }
+
+    /// RAIL-200: makes it `working`, from `now` (ms): its chip counts the
+    /// time from there. Kept with the fields this version doesn't know
+    /// (`workingSince`), so an older app keeps it too.
+    pub fn set_working(&mut self, now: f64) {
+        self.status = TicketStatus::Working;
+        write(&mut self.extra, "workingSince", Some(&now));
+    }
+
+    /// RAIL-200: when it last became `working` (ms). One that became it
+    /// before the app kept this counts from when it came onto its rail.
+    pub fn working_since(&self) -> f64 {
+        read(&self.extra, "workingSince").unwrap_or(self.since)
+    }
 }
 
 /// TICKET-002: a ticket's number as it's shown everywhere: `T-41`.
@@ -1041,6 +1055,24 @@ mod tests {
         zeros["results"] = json!({});
         let ticket: BoardTicket = serde_json::from_value(zeros).unwrap();
         assert_eq!(text(&ticket), text(&raw));
+    }
+
+    #[test]
+    fn rail_200_a_ticket_keeps_when_it_last_became_working() {
+        let raw = json!({
+            "id": "t1", "number": 1, "title": "T", "brief": "B", "source": { "kind": "you" },
+            "rail": "r1", "status": "waiting", "since": 2.0, "createdAt": 1.0
+        });
+        let mut ticket: BoardTicket = serde_json::from_value(raw).unwrap();
+        // One that became working before it was kept counts from its rail.
+        assert_eq!(ticket.working_since(), 2.0);
+        ticket.set_working(5.0);
+        assert_eq!(ticket.status, TicketStatus::Working);
+        assert_eq!(ticket.working_since(), 5.0);
+        // Kept as a field an older app writes back as it was.
+        let read: BoardTicket = serde_json::from_str(&text(&ticket)).unwrap();
+        assert!(text(&ticket).contains("\"workingSince\":5"));
+        assert_eq!(read.working_since(), 5.0);
     }
 
     #[test]

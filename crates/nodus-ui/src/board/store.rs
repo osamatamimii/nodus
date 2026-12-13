@@ -875,6 +875,7 @@ mod tests {
             created_at: 0.0,
             updated_at: 0.0,
             transcript_path: String::new(),
+            steps: Vec::new(),
         });
         assert!(!leaves_at_once(&said, Some(&archive), false));
     }

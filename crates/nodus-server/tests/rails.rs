@@ -590,6 +590,7 @@ finish() {
   if [ -s "$LOG/pr.$branch" ]; then
     url=$(cat "$LOG/pr.$branch")
     prs=",\"pull_requests\":[\"$url\"]"
+    line user "p$n" "{\"role\":\"user\",\"content\":\"Open its pull request\"}"
     line assistant "a$n" "{\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"tu$n\",\"name\":\"Bash\",\"input\":{\"command\":\"gh pr create --fill\"}}]}"
     line user "r$n" "{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"tu$n\",\"content\":\"$url\"}]}"
   fi
@@ -1666,6 +1667,14 @@ async fn a_need_whose_pull_request_is_merged_isnt_stacked_on() {
             .iter()
             .any(|pr| pr.number == 7 && pr.state == Some(PrState::Merged))
             .then_some(())
+    })
+    .await;
+    // 23 RAIL-200, 03 SESS-224: its session's latest step reaches the app
+    // with its card, for the rail's working chip, as its pull request does.
+    board_until(&alice, &project, |b| {
+        let card = b.cards.iter().find(|c| c.node.session_id == session)?;
+        let step = card.meta.as_ref()?.steps.last()?;
+        (step.tool.as_deref() == Some("Bash") && step.activity.as_deref() == Some("gh pr create --fill")).then_some(())
     })
     .await;
     {

@@ -166,6 +166,7 @@ fn meta(session_id: &str, title: &str, last: Option<&str>) -> SessionMeta {
         created_at: 0.0,
         updated_at: 0.0,
         transcript_path: String::new(),
+        steps: Vec::new(),
     }
 }
 

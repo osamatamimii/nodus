@@ -34,7 +34,7 @@ use nodus_domain::{
 };
 
 use super::ticket::{self, ChipLook, Tone};
-use super::{Shadow, Z};
+use super::{Shadow, Z, anim};
 use crate::board::canvas::BoardCanvas;
 use crate::board::moments::{self, Leg, RailStep};
 use crate::board::overlays::ink::{link_rgba, shape_tone};
@@ -87,6 +87,11 @@ const CARD_MAX_H: f32 = 420.0;
 /// RAIL-187: the pointer rests this long on the header before its tooltip
 /// says the sentence.
 const TIP_DELAY: Duration = Duration::from_millis(500);
+/// RAIL-203: the peek: at least this wide, this far under its chip, and
+/// its lines' size.
+const PEEK_MIN_W: f64 = 190.0;
+const PEEK_GAP: f64 = 6.0;
+const PEEK_SIZE: f32 = 10.0;
 
 /// The purple of what a rail's brain set (SHAPE-013's words and edge tones).
 fn brain_tone(t: &Tokens) -> (Rgba, Rgba) {
@@ -192,6 +197,9 @@ impl BoardCanvas {
             .and_then(|id| tickets.get(&id))
             .map(|tk| moments::lit(&tickets, tk));
         let mut drawn_keys: HashSet<String> = HashSet::new();
+        // RAIL-200: the working chips drawn, whose steps' fades are kept.
+        let mut alive: HashSet<String> = HashSet::new();
+        let now_ms = crate::parity::now_ms(cx);
 
         // RAIL-021: the raised panel, opaque, with the medium shadow; its
         // hairline ring drawn round it as round. RAIL-034: its hot style.
@@ -313,11 +321,22 @@ impl BoardCanvas {
                 ..ChipLook::default()
             };
             moving |= look.ring.is_some();
+            // RAIL-200…RAIL-202: a working chip's time, live step, PR line
+            // and edge light.
+            let live = (slot.station == Station::Working).then(|| {
+                let shown = shown && !ghost && fold == 0.0;
+                self.chip_live(&rail.id, tk, (now, now_ms), still, shown, zoom, &mut moving, window, cx)
+            });
             let el = at(div().id(ElementId::Name(format!("rail-ticket-{}", tk.id).into()))).child(
-                ticket::rail_chip(tk, look, &after, zoom, &t, window, cx)
+                ticket::rail_chip(tk, look, &after, live.as_ref(), zoom, &t, window, cx)
                     .when(ghost, |d| d.opacity(crate::board::ticket_drag::GHOST)),
             );
             chips.push(self.ticket_handlers(el, &tk.id, cx).into_any_element());
+            // What it showed, for the driver.
+            if let Some(live) = live {
+                alive.insert(tk.id.clone());
+                self.rails.live.insert(tk.id.clone(), live);
+            }
         }
 
         // RAIL-204: the Finished row: its label, then a solid bead for each
@@ -679,6 +698,10 @@ impl BoardCanvas {
             })
             .collect();
         self.rails.lights.tidy(&rail.id, &drawn_keys);
+        self.rails.steps.tidy(&rail.id, &alive);
+        self.rails
+            .live
+            .retain(|id, _| alive.contains(id) || tickets.get(id).is_some_and(|tk| tk.rail != rail.id));
 
         // RAIL-026: what an empty rail says, the one place the app does:
         // while it isn't set up, what a rail is and what it does (RAIL-174);
@@ -894,6 +917,162 @@ impl BoardCanvas {
             .bg(t.bg_canvas)
             .child(label)
             .into_any_element()
+    }
+
+    /// RAIL-200…RAIL-202, RAIL-207: what working chip `tk` on `rail` shows
+    /// this frame: how long it has been working, ticking over each minute;
+    /// its session's latest step, or its reason while it needs the user,
+    /// fading in as it changes (asking for frames meanwhile, when `shown`);
+    /// its PR line; and, while it works on screen at 50% or more and the OS
+    /// doesn't ask for reduced motion (`still`), its edge light.
+    #[allow(clippy::too_many_arguments)]
+    fn chip_live(
+        &mut self,
+        rail: &str,
+        tk: &BoardTicket,
+        (now, now_ms): (Instant, f64),
+        still: bool,
+        shown: bool,
+        zoom: f32,
+        moving: &mut bool,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> ticket::Live {
+        let card = tk
+            .latest_session()
+            .and_then(|s| self.source.as_ref()?.cards.iter().find(|c| c.node.session_id == s));
+        let waiting = tk.status == TicketStatus::NeedsYou;
+        let step = if waiting {
+            tk.reason.clone().unwrap_or_default()
+        } else {
+            card.and_then(|c| c.meta.as_ref()?.steps.last())
+                .map(ticket::live_step)
+                .unwrap_or_default()
+        };
+        let prs = ticket::pr_marks(&card.map(|c| c.node.prs()).unwrap_or_default(), &tk.results.prs);
+        let (step_in, fading) = self.rails.steps.at(rail, &tk.id, &step, now, still);
+        *moving |= fading && shown;
+        let working_for = now_ms - tk.working_since();
+        let key = |part: &str| ElementId::Name(format!("rail-{part}-{}", tk.id).into());
+        // Its time says something new each minute. Its dot's breath draws
+        // it again many times a minute, but not while the OS asks for
+        // reduced motion: then a tick does.
+        if still {
+            anim::tick(window, cx, key("time"), ticket::next_minute(working_for));
+        }
+        let lights = tk.status == TicketStatus::Working && !still && shown && zoom >= ticket::LIGHT_ZOOM;
+        let light = lights.then(|| anim::cycle(window, cx, key("light"), ticket::LIGHT_LAP));
+        ticket::Live {
+            time: ticket::working_time(working_for),
+            step,
+            waiting,
+            step_in,
+            prs,
+            light,
+        }
+    }
+
+    /// RAIL-203: the peek under the working chip, or one that needs the
+    /// user, the pointer has rested on for 300 ms, in the board's tooltip
+    /// style: its session's last 3 steps (10/14 mono, each cut with `…`),
+    /// or its whole reason. At least 190 wide, as wide as the chip, centred
+    /// under it. It goes when the pointer leaves the chip, as a chip that
+    /// moved from under it does.
+    pub(crate) fn render_ticket_peek(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> Option<AnyElement> {
+        self.rails.peek = None;
+        let hover = self.rails.hover.clone().filter(|h| h.peek && h.over_chip)?;
+        let board = self.board.as_ref()?;
+        let tk = board.tickets.iter().find(|t| t.id == hover.ticket)?;
+        if !tk.on_rail() || !matches!(tk.status, TicketStatus::Working | TicketStatus::NeedsYou) {
+            return None;
+        }
+        let waiting = tk.status == TicketStatus::NeedsYou;
+        let lines: Vec<String> = if waiting {
+            vec![tk.reason.clone().filter(|r| !r.trim().is_empty())?]
+        } else {
+            let card = tk
+                .latest_session()
+                .and_then(|s| self.source.as_ref()?.cards.iter().find(|c| c.node.session_id == s))?;
+            card.meta
+                .as_ref()?
+                .steps
+                .iter()
+                .map(ticket::live_step)
+                .filter(|l| !l.is_empty())
+                .collect()
+        };
+        if lines.is_empty() {
+            return None;
+        }
+        let ticket_id = tk.id.clone();
+        let chip = self.ticket_box(&ticket_id)?;
+        let vp = self.viewport;
+        let (cw, _) = self.canvas_size();
+        let left = vp.x + chip.x * vp.zoom;
+        let right = vp.x + (chip.x + chip.w) * vp.zoom;
+        let top = vp.y + chip.y * vp.zoom;
+        let bottom = vp.y + (chip.y + chip.h) * vp.zoom;
+        let over_chip = self.pointer.is_some_and(|p| {
+            let (px_, py_) = self.local(p);
+            px_ >= left - 1.0 && px_ <= right + 1.0 && py_ >= top - 1.0 && py_ <= bottom + 1.0
+        });
+        if !over_chip {
+            return None;
+        }
+        let w = PEEK_MIN_W.max(right - left);
+        let x = (left + (right - left - w) / 2.0).min(cw - 8.0 - w).max(8.0);
+        let y = bottom + PEEK_GAP;
+        let t = theme::tokens(cx);
+        // Its padding and edge take 15 of the width.
+        let room = w - 15.0;
+        let body: Vec<AnyElement> = if waiting {
+            lines
+                .iter()
+                .map(|l| div().child(l.clone()).into_any_element())
+                .collect()
+        } else {
+            let measure = ticket::measurer_in(window, fonts::mono(), PEEK_SIZE, FontWeight::NORMAL, false);
+            lines
+                .iter()
+                .map(|l| {
+                    div()
+                        .whitespace_nowrap()
+                        .child(ticket::ellipsized(l, room, &measure))
+                        .into_any_element()
+                })
+                .collect()
+        };
+        let el = div()
+            .id("rail-ticket-peek")
+            .absolute()
+            .left(px(x as f32))
+            .top(px(y as f32))
+            .w(px(w as f32))
+            .child(
+                crate::components::tooltip::frame(t.dark)
+                    .w_full()
+                    .map(|d| {
+                        if waiting {
+                            d.font_family(fonts::UI)
+                                .text_size(theme::tokens::TEXT_XS)
+                                .line_height(px(14.))
+                        } else {
+                            d.font_family(fonts::mono())
+                                .text_size(px(PEEK_SIZE))
+                                .line_height(px(14.))
+                        }
+                    })
+                    .children(body),
+            )
+            .into_any_element();
+        let (ox, oy) = (f32::from(self.bounds.origin.x), f32::from(self.bounds.origin.y));
+        self.rails.peek = Some(crate::board::rails::PeekDrawn {
+            ticket: ticket_id,
+            lines,
+            waiting,
+            at: (ox + x as f32, oy + y as f32, w as f32, 0.0),
+        });
+        Some(el)
     }
 
     /// RAIL-199: the ticket on a rail laid out as `layout` whose own stay

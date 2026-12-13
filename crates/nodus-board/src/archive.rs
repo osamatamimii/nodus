@@ -204,6 +204,7 @@ mod tests {
                 created_at,
                 updated_at: created_at,
                 transcript_path: String::new(),
+                steps: Vec::new(),
             },
             eligible: true,
             has_content: true,

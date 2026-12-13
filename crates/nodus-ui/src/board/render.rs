@@ -1558,7 +1558,9 @@ impl Render for BoardCanvas {
                     this.add_docs(vec![file.abs.clone()], at, false, cx);
                 },
             ));
+        // RAIL-203: the peek under a working chip the pointer rests on, and
         // TICKET-020: the card of the ticket the pointer rests on.
+        let ticket_peek = self.render_ticket_peek(window, cx);
         let ticket_card = self.render_ticket_card(window, cx);
         // TICKET-026…TICKET-028: a ticket lifted off its rail, over the board.
         let lifted = self.render_lifted_ticket(window, cx);
@@ -1671,6 +1673,7 @@ impl Render for BoardCanvas {
             .child(pill)
             .child(minimap)
             .children(lifted)
+            .children(ticket_peek)
             .children(ticket_card)
             .children(bar)
             .children(spot)

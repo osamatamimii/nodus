@@ -679,7 +679,8 @@ async fn rail_148_a_router_session_sends_a_fix_to_fixer_and_a_feature_to_buildin
         (C, "Add a dark mode to the footer", "building", &building),
     ] {
         let t = add(&f, &router.id, request);
-        f.board.claim_ticket("p", &t.id).unwrap();
+        let claimed = f.board.claim_ticket("p", &t.id).unwrap();
+        assert_eq!(claimed.working_since(), NOW, "RAIL-200: it counts from its claim");
         f.board
             .start_ticket("p", &t.id, session, None, &launcher)
             .await
@@ -1181,6 +1182,7 @@ async fn rail_084_retry_and_mark_done() {
     );
     let working = f.board.ticket("p", &t.id).unwrap();
     assert_eq!((working.status, working.tries), (TicketStatus::Working, 1));
+    assert_eq!(working.working_since(), NOW, "RAIL-200: it counts from the retry");
     // Mark done: done on its rail, with its card's pull requests, its session stopped.
     f.store.update(|s| {
         let node = s.board_mut("p").nodes.get_mut(A).unwrap();
@@ -1245,6 +1247,8 @@ async fn rail_196_a_prompt_into_its_session_brings_a_ticket_that_needs_you_back(
     f.board.ticket_session_waiting("p", &t.id, true);
     f.board.ticket_prompted("p", &t.id, A);
     let answered = f.board.ticket("p", &t.id).unwrap();
+    // RAIL-200: each time it's working again, its chip counts from then.
+    assert_eq!(answered.working_since(), NOW);
     assert_eq!(
         (answered.status, answered.tries, answered.reason),
         (TicketStatus::Working, 2, None)

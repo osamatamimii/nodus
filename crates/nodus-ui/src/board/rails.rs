@@ -39,6 +39,8 @@ use crate::usage::{Feature, Kind, Via};
 pub const RESIZE_ZONE: f64 = 16.0;
 /// TICKET-020: how long the pointer rests on a ticket before its card shows.
 const HOVER_MS: u64 = 500;
+/// RAIL-203: the pointer rests this long on a working chip before its peek.
+const PEEK_MS: u64 = 300;
 /// How long the card waits for the pointer to come over it from the chip.
 const LEAVE_MS: u64 = 120;
 /// RAIL-048: the ring round a ticket's chip a place's click pans to.
@@ -327,8 +329,19 @@ pub(crate) struct Hover {
     pub ticket: String,
     pub over_chip: bool,
     pub over_card: bool,
+    /// RAIL-203: the 300 ms are up: a working chip's peek shows.
+    pub peek: bool,
     /// The 500 ms are up: the card shows.
     pub shown: bool,
+}
+
+/// RAIL-203: a peek as last drawn, in window points, for the driver.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PeekDrawn {
+    pub ticket: String,
+    pub lines: Vec<String>,
+    pub waiting: bool,
+    pub at: (f32, f32, f32, f32),
 }
 
 /// What the canvas keeps for its rails.
@@ -357,6 +370,13 @@ pub(crate) struct RailsUi {
     /// RAIL-207: the rails whose last drawing asked for the next frame, as
     /// something on them moved (for the driver).
     pub asks_frames: std::collections::HashSet<String>,
+    /// RAIL-207: working chips' live steps fading in as they change.
+    pub steps: super::moments::StepFades,
+    /// RAIL-200…RAIL-202: what each working chip showed when last drawn,
+    /// by its ticket (for the driver).
+    pub live: std::collections::HashMap<String, super::cards::ticket::Live>,
+    /// RAIL-203: the peek as last drawn (for the driver).
+    pub peek: Option<PeekDrawn>,
     /// RAIL-034: the rail a dragged note would land on.
     pub hot: Option<String>,
     /// RAIL-031: `What it does…` up for this rail.
@@ -1697,10 +1717,20 @@ impl BoardCanvas {
                 // RAIL-199: how lit each is.
                 let now = Instant::now();
                 let light = |id: &str| self.rails.lights.current(&rail.id, id, now);
+                // RAIL-200…RAIL-202: what a working chip showed.
+                let live = |id: &str| {
+                    self.rails.live.get(id).map(|l| {
+                        json!({
+                            "time": l.time, "step": l.step, "waiting": l.waiting, "stepIn": l.step_in,
+                            "prs": l.prs.iter().map(|p| json!({ "label": p.label, "checks": p.checks })).collect::<Vec<_>>(),
+                            "edgeLight": l.light,
+                        })
+                    })
+                };
                 let tickets: Vec<serde_json::Value> = l
                     .slots
                     .iter()
-                    .map(|s| json!({ "id": s.id, "station": s.station.name(), "index": s.index, "box": at(s.rect), "light": light(&s.id) }))
+                    .map(|s| json!({ "id": s.id, "station": s.station.name(), "index": s.index, "box": at(s.rect), "light": light(&s.id), "live": live(&s.id) }))
                     .collect();
                 let beads: Vec<serde_json::Value> = l
                     .finished
@@ -1743,7 +1773,11 @@ impl BoardCanvas {
         let grow = self.grow_report(window, cx);
         let sentences = self.sentences_report();
         let checks = self.checks_report(window, cx);
-        json!({ "pills": pills, "bar": bar, "chips": chips, "card": card, "kept": self.rails.kept, "lanes": lanes, "grow": grow, "sentences": sentences, "job": self.rails.job, "checks": checks, "stations": drawn })
+        // RAIL-203: the peek, as last drawn.
+        let peek = self.rails.peek.as_ref().map(|p| {
+            json!({ "ticket": p.ticket, "lines": p.lines, "waiting": p.waiting, "x": p.at.0, "y": p.at.1, "w": p.at.2 })
+        });
+        json!({ "pills": pills, "bar": bar, "chips": chips, "card": card, "kept": self.rails.kept, "lanes": lanes, "grow": grow, "sentences": sentences, "job": self.rails.job, "checks": checks, "stations": drawn, "peek": peek })
     }
 
     /// TICKET-010: the pointer moved: the rail it's over, or the pill it's
@@ -1902,6 +1936,7 @@ impl BoardCanvas {
             ticket: id.to_owned(),
             over_chip: true,
             over_card: false,
+            peek: false,
             shown: true,
         });
         cx.notify();
@@ -2157,22 +2192,32 @@ impl BoardCanvas {
                         ticket: id.to_owned(),
                         over_chip: true,
                         over_card: false,
+                        peek: false,
                         shown: false,
                     });
                     let id = id.to_owned();
+                    // RAIL-203: its peek at 300 ms, then its card at 500.
                     self.rails.hover_timer = Some(cx.spawn(async move |this, cx| {
-                        cx.background_executor().timer(Duration::from_millis(HOVER_MS)).await;
-                        let _ = this.update(cx, |c, cx| {
-                            let menu = c.menus.read(cx).is_open();
-                            if let Some(h) = &mut c.rails.hover
-                                && h.ticket == id
-                                && h.over_chip
-                                && !menu
-                            {
-                                h.shown = true;
+                        for (wait, card) in [(PEEK_MS, false), (HOVER_MS - PEEK_MS, true)] {
+                            cx.background_executor().timer(Duration::from_millis(wait)).await;
+                            let still = this.update(cx, |c, cx| {
+                                let menu = c.menus.read(cx).is_open();
+                                let Some(h) = &mut c.rails.hover else { return false };
+                                if h.ticket != id || !h.over_chip || menu {
+                                    return false;
+                                }
+                                if card {
+                                    h.shown = true;
+                                } else {
+                                    h.peek = true;
+                                }
                                 cx.notify();
+                                true
+                            });
+                            if !matches!(still, Ok(true)) {
+                                return;
                             }
-                        });
+                        }
                     }));
                 }
             }

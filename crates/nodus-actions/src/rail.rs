@@ -409,6 +409,7 @@ mod tests {
             created_at: 0.0,
             updated_at: 0.0,
             transcript_path: String::new(),
+            steps: Vec::new(),
         });
         assert_eq!(fan_step(&run), format!("{}…", "x".repeat(139)));
         run.status = SessionStatus::Waiting;

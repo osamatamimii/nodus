@@ -258,6 +258,46 @@ pub fn describe_tool_use(use_block: &Value) -> ToolCall {
     }
 }
 
+/// HOST-191: first line of a reply, without the Markdown headings agents
+/// like to open their reports with.
+pub fn reply_line(text: &str) -> String {
+    let lines: Vec<&str> = text
+        .split('\n')
+        .filter(|line| !js::trim(line).is_empty() && !is_heading(line))
+        .collect();
+    let joined = lines.join(" ");
+    let kept = if joined.is_empty() { text } else { &joined };
+    truncate(&strip_emphasis(kept), 200)
+}
+
+/// `/^\s{0,3}#{1,6}\s/`
+fn is_heading(line: &str) -> bool {
+    let indent = line.chars().take_while(|&c| js::is_space(c)).count();
+    if indent > 3 {
+        return false;
+    }
+    let rest: String = line.chars().skip(indent).collect();
+    let hashes = rest.chars().take_while(|&c| c == '#').count();
+    (1..=6).contains(&hashes) && rest.chars().nth(hashes).is_some_and(js::is_space)
+}
+
+/// `.replace(/(\*\*|__|`)/g, '')`
+fn strip_emphasis(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        if rest.starts_with("**") || rest.starts_with("__") {
+            rest = &rest[2..];
+        } else if c == '`' {
+            rest = &rest[1..];
+        } else {
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    out
+}
+
 /// When a line was written: `Date.parse(line.timestamp)` (SESS-028).
 pub fn time_of(line: &Json) -> Option<f64> {
     date::parse(line.get("timestamp")?.as_str()?)
@@ -302,6 +342,18 @@ pub fn task_notification(line: &Json) -> Option<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn reply_lines_drop_headings_and_emphasis() {
+        assert_eq!(reply_line("# Report\n\n**Done** with `tests`"), "Done with tests");
+        assert_eq!(reply_line("# Only a heading"), "# Only a heading");
+        assert_eq!(
+            reply_line("####### Seven\n    # Four spaces\n   # Three"),
+            "####### Seven # Four spaces"
+        );
+        assert_eq!(reply_line("***bold*** and ____"), "*bold* and");
+        assert_eq!(reply_line("#\tTabbed\nkept"), "kept");
+    }
 
     fn line(v: Value) -> Json {
         v.as_object().unwrap().clone()

@@ -18,7 +18,10 @@ use lyon::tessellation::StrokeOptions;
 use nodus_board::rails::checks;
 use nodus_board::rails::loose;
 use nodus_board::rails::order::Tickets;
-use nodus_domain::{BoardTicket, CheckState, CreatedBy, SessionStatus, TicketSourceKind, TicketStatus};
+use nodus_domain::{
+    BoardTicket, CardPr, CheckState, CreatedBy, PrChecks, PrState, SessionStatus, SessionStep, TicketSourceKind,
+    TicketStatus, js,
+};
 
 pub use nodus_board::rails::state::{NOT_ON_A_RAIL, Tone, in_view_line, place_text, session_line, state_line};
 
@@ -46,9 +49,26 @@ const TITLE_LINES: usize = 2;
 /// RAIL-198: the `after` tag's size, and its dots'.
 const TAG_SIZE: f32 = 11.0;
 const TAG_DOT: f32 = 6.0;
-/// RAIL-200: a working chip's body, top to bottom: the title's two lines,
-/// then room for the live step and the PR line (a later ticket draws them).
-const WORKING_BODY: f32 = 32.0 + 4.0 + 14.0 + 2.0 + 14.0;
+/// RAIL-200: a working chip's body under its title: 4, the live step, 2,
+/// the PR line, each line 14 tall.
+const LIVE_UNDER: f32 = 4.0 + 14.0 + 2.0 + 14.0;
+/// RAIL-200: the live step's and the PR line's size, and the time's.
+const LIVE_SIZE: f32 = 11.0;
+const TIME_SIZE: f32 = 10.0;
+/// RAIL-200: a PR line's mark, and the room between its pull requests.
+const PR_MARK: f32 = 6.0;
+const PR_GAP: f32 = 8.0;
+/// RAIL-207: how far a new live step rises as it fades in.
+pub const STEP_RISE: f32 = 3.0;
+/// RAIL-202: the edge light: how much of the edge it covers, its alpha at
+/// its middle, and one lap.
+const LIGHT_SHARE: f32 = 0.25;
+const LIGHT_ALPHA: f32 = 0.3;
+pub const LIGHT_LAP: Duration = Duration::from_secs(5);
+/// RAIL-202: under this zoom a working chip has no edge light.
+pub const LIGHT_ZOOM: f32 = 0.5;
+/// The chip's corners (RAIL-044).
+const CHIP_RADIUS: f32 = 8.0;
 
 /// RAIL-044: the title's room in a chip `w` wide: 8 in from the
 /// perforation and the right edge.
@@ -59,6 +79,17 @@ fn title_w(w: f32) -> f32 {
 /// How wide a text is drawn in the UI font, `size` units big: in board
 /// units, the same at any zoom.
 pub fn measurer(window: &Window, size: f32, weight: FontWeight, tabular: bool) -> impl Fn(&str) -> f64 + use<> {
+    measurer_in(window, fonts::UI, size, weight, tabular)
+}
+
+/// How wide a text is drawn in `family`, `size` units big, in board units.
+pub fn measurer_in(
+    window: &Window,
+    family: &'static str,
+    size: f32,
+    weight: FontWeight,
+    tabular: bool,
+) -> impl Fn(&str) -> f64 + use<> {
     let ts: std::rc::Rc<gpui::WindowTextSystem> = window.text_system().clone();
     move |text: &str| {
         if text.is_empty() {
@@ -71,7 +102,7 @@ pub fn measurer(window: &Window, size: f32, weight: FontWeight, tabular: bool) -
             } else {
                 gpui::FontFeatures::default()
             },
-            ..gpui::font(fonts::UI)
+            ..gpui::font(family)
         };
         let run = gpui::TextRun {
             len: text.len(),
@@ -465,9 +496,97 @@ pub struct Need {
     pub status: TicketStatus,
 }
 
+/// RAIL-200…RAIL-202: what a working chip, or one that needs the user,
+/// shows besides its title, as drawn this frame.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Live {
+    /// How long it has been working: `12m`, `1h 4m`.
+    pub time: String,
+    /// Its live step (RAIL-200), or its reason while it needs the user
+    /// (RAIL-201); empty with none yet.
+    pub step: String,
+    /// The step is its reason, in `status_waiting` and the UI font.
+    pub waiting: bool,
+    /// RAIL-207: 0…1 through the step's fade in, eased; 1 at rest.
+    pub step_in: f32,
+    /// Its PR line's pull requests.
+    pub prs: Vec<PrMark>,
+    /// RAIL-202: where its edge light is round its lap (0…1); None for
+    /// none.
+    pub light: Option<f32>,
+}
+
+/// RAIL-200: a pull request on a working chip's PR line: `#211`, and how
+/// its checks went while it's open (None: no mark).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrMark {
+    pub label: String,
+    pub checks: Option<PrChecks>,
+}
+
+/// RAIL-200: how long a ticket has been working, `ms` of it: `<1m`,
+/// `12m`, `1h`, `1h 4m`, and over a day `2d 3h`.
+pub fn working_time(ms: f64) -> String {
+    let minutes = (ms.max(0.0) / 60_000.0).floor() as u64;
+    let (days, hours, mins) = (minutes / 1440, minutes / 60 % 24, minutes % 60);
+    match (days, minutes / 60, mins) {
+        (0, 0, 0) => "<1m".into(),
+        (0, 0, m) => format!("{m}m"),
+        (0, h, 0) => format!("{h}h"),
+        (0, h, m) => format!("{h}h {m}m"),
+        (d, _, _) if hours == 0 => format!("{d}d"),
+        (d, _, _) => format!("{d}d {hours}h"),
+    }
+}
+
+/// RAIL-207: how long until a working time says something new: the rest
+/// of its minute.
+pub fn next_minute(ms: f64) -> Duration {
+    let into = ms.max(0.0) % 60_000.0;
+    Duration::from_millis((60_000.0 - into).ceil() as u64)
+}
+
+/// RAIL-200: a session's step as a chip's live step says it, on one line:
+/// the tool and what it acted on (`Read ticket.rs`), or what it said.
+pub fn live_step(step: &SessionStep) -> String {
+    let words = |s: &str| js::collapse_spaces(js::trim(s));
+    let activity = step.activity.as_deref().map(words).filter(|a| !a.is_empty());
+    match (step.tool.as_deref().map(words).filter(|t| !t.is_empty()), activity) {
+        (Some(tool), Some(what)) => format!("{tool} {what}"),
+        (Some(tool), None) => tool,
+        (None, Some(what)) => what,
+        (None, None) => String::new(),
+    }
+}
+
+/// RAIL-200: a working chip's PR line: the pull requests its session's card
+/// has (19 DRAWER-010), each with its checks while it's open, else the
+/// ticket's own (`results.prs`), with no marks. Each once.
+pub fn pr_marks(card: &[CardPr], results: &[String]) -> Vec<PrMark> {
+    let mut marks: Vec<PrMark> = if card.is_empty() {
+        results
+            .iter()
+            .map(|url| PrMark {
+                label: pr_label(url),
+                checks: None,
+            })
+            .collect()
+    } else {
+        card.iter()
+            .map(|pr| PrMark {
+                label: format!("#{}", pr.number),
+                checks: pr.checks.filter(|_| pr.state == Some(PrState::Open)),
+            })
+            .collect()
+    };
+    let mut seen = std::collections::HashSet::new();
+    marks.retain(|m| seen.insert(m.label.clone()));
+    marks
+}
+
 /// RAIL-044: a ticket's chip, at the top-left of its slot.
 pub fn chip(ticket: &BoardTicket, look: ChipLook, z: f32, t: &Tokens, window: &mut Window, cx: &mut App) -> Div {
-    rail_chip(ticket, look, &[], z, t, window, cx)
+    rail_chip(ticket, look, &[], None, z, t, window, cx)
 }
 
 /// RAIL-198: a dot of an `after` tag, still, in its need's status colour.
@@ -530,14 +649,17 @@ fn after_tag(after: &[Need], width: f32, t: &Tokens, window: &Window) -> Div {
         .when(shown < after.len(), |d| d.child(div().ml(fu(5.)).child("…")))
 }
 
-/// RAIL-044, RAIL-198, RAIL-200: a ticket's chip on its rail: a waiting
-/// one with unmet needs has its title on one line over its `after` tag;
-/// a working one (84 tall) has its title at the top of its body, leaving
-/// room under it for its live step and PR line.
+/// RAIL-044, RAIL-198, RAIL-200…RAIL-202: a ticket's chip on its rail: a
+/// waiting one with unmet needs has its title on one line over its
+/// `after` tag; a working one (84 tall) has its time in its stub, and its
+/// title, live step and PR line centred down its body, with its edge light
+/// running round it.
+#[allow(clippy::too_many_arguments)]
 pub fn rail_chip(
     ticket: &BoardTicket,
     look: ChipLook,
     after: &[Need],
+    live: Option<&Live>,
     z: f32,
     t: &Tokens,
     window: &mut Window,
@@ -561,6 +683,18 @@ pub fn rail_chip(
         window,
     );
     let tag = (!after.is_empty()).then(|| after_tag(after, room, t, window));
+    // RAIL-200: a working one's title, live step and PR line, centred down
+    // its body; the lines stay, empty, while there's nothing to say.
+    let live = live.filter(|_| working);
+    let (body_top, body_h) = if working {
+        let h = 16.0 * title.len() as f32 + LIVE_UNDER;
+        (((ch - h) / 2.0).max(0.0), h)
+    } else {
+        (0.0, ch)
+    };
+    let under = live.map(|l| (step_line(l, t), pr_line(&l.prs, room, t, window)));
+    // RAIL-202: its edge light, while it isn't folding.
+    let light = live.and_then(|l| l.light).filter(|_| e == 0.0);
     // The stub's middle, sliding to the pill's as it folds.
     let label_cx = lerp(STUB_W / 2.0, fw / 2.0);
     let label_top = lerp(22.0, (fh - 14.0) / 2.0);
@@ -614,6 +748,7 @@ pub fn rail_chip(
                 .when(look.loose && !look.lifted, |d| d.shadow(t.sm()))
                 .when(look.lifted, |d| d.shadow(t.lg())),
         )
+        .children(light.map(|phase| edge_light(phase, (fw, fh), t.status_working, z)))
         .children(ring)
         .when(rest > 0.0, |d| {
             d.child(
@@ -630,17 +765,35 @@ pub fn rail_chip(
             )
             .children(perforation.map(|p| p.opacity(rest)))
             .children(bar.map(|b| b.opacity(rest)))
+            // RAIL-200: how long it has been working, under its number.
+            .children(live.map(|l| {
+                div()
+                    .absolute()
+                    .left_0()
+                    .top(fu(36.))
+                    .w(fu(STUB_W))
+                    .h(fu(12.))
+                    .flex()
+                    .justify_center()
+                    .text_size(fu(TIME_SIZE))
+                    .line_height(fu(12.))
+                    .font_features(fonts::tabular())
+                    .text_color(t.text_tertiary)
+                    .whitespace_nowrap()
+                    .opacity(rest)
+                    .child(l.time.clone())
+            }))
             .child(
                 div()
                     .absolute()
                     .left(fu(STUB_W + 8.0))
-                    .top(fu(if working { (ch - WORKING_BODY) / 2.0 } else { 0.0 }))
+                    .top(fu(body_top))
                     .w(fu(room))
-                    .h(fu(if working { WORKING_BODY } else { ch }))
+                    .h(fu(body_h))
                     .flex()
                     .flex_col()
                     .when(!working, Styled::justify_center)
-                    .gap(fu(2.))
+                    .when(!working, |d| d.gap(fu(2.)))
                     .opacity(rest)
                     .child(
                         div()
@@ -654,7 +807,8 @@ pub fn rail_chip(
                             .whitespace_nowrap()
                             .children(title.into_iter().map(|line| div().child(line))),
                     )
-                    .children(tag),
+                    .children(tag)
+                    .when_some(under, |d, (step, prs)| d.child(step.mt(fu(4.))).child(prs.mt(fu(2.)))),
             )
         })
         .child(
@@ -674,6 +828,153 @@ pub fn rail_chip(
                 .whitespace_nowrap()
                 .child(stub_label(ticket, window)),
         )
+}
+
+/// RAIL-200, RAIL-201: a working chip's live step, one line: 11/14 mono
+/// `text_secondary`, or its reason in `status_waiting` and the chip's own
+/// font, cut with `…`. A new one fades in, rising (RAIL-207). One element,
+/// cut as it's laid out: there are many of these on a busy board.
+fn step_line(live: &Live, t: &Tokens) -> Div {
+    let rise = STEP_RISE * (1.0 - live.step_in);
+    div()
+        .relative()
+        .top(fu(rise))
+        .w_full()
+        .h(fu(14.))
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis()
+        .font_family(if live.waiting { fonts::UI } else { fonts::mono() })
+        .text_size(fu(LIVE_SIZE))
+        .line_height(fu(14.))
+        .font_weight(FontWeight::NORMAL)
+        .text_color(if live.waiting {
+            t.status_waiting
+        } else {
+            t.text_secondary
+        })
+        .when(live.step_in < 1.0, |d| d.opacity(live.step_in))
+        .child(live.step.clone())
+}
+
+/// RAIL-200: a PR line's mark for a pull request's checks: a dot in
+/// `text_tertiary` once they passed, in `status_waiting` once one failed,
+/// and a hollow ring while they run.
+fn pr_mark(checks: PrChecks, t: &Tokens) -> Div {
+    let dot = div().flex_none().size(fu(PR_MARK)).rounded_full();
+    match checks {
+        PrChecks::Passed => dot.bg(t.text_tertiary),
+        PrChecks::Failed => dot.bg(t.status_waiting),
+        PrChecks::Pending => dot.border(fu(1.25)).border_color(t.text_tertiary),
+    }
+}
+
+/// RAIL-200: how many of a PR line's pull requests fit `width`, the rest
+/// cut with `…`: each its number, and its mark 3 after it, 8 apart.
+fn prs_shown(prs: &[PrMark], width: f32, window: &Window) -> usize {
+    // One always fits: the line clips what doesn't.
+    if prs.len() < 2 {
+        return prs.len();
+    }
+    let measure = measurer(window, LIVE_SIZE, FontWeight::NORMAL, true);
+    let ellipsis = measure("…") as f32;
+    let each = |pr: &PrMark| measure(&pr.label) as f32 + if pr.checks.is_some() { 3.0 + PR_MARK } else { 0.0 };
+    let mut used = 0.0;
+    let mut shown = 0;
+    for (i, pr) in prs.iter().enumerate() {
+        let gap = if i == 0 { 0.0 } else { PR_GAP };
+        let room = if i + 1 == prs.len() {
+            width
+        } else {
+            width - PR_GAP - ellipsis
+        };
+        if used + gap + each(pr) > room {
+            break;
+        }
+        used += gap + each(pr);
+        shown += 1;
+    }
+    shown
+}
+
+/// RAIL-200: a working chip's PR line, `width` wide: `#211 ● #212`, 11/14
+/// tabular `text_tertiary`, as many as fit, then `…`.
+fn pr_line(prs: &[PrMark], width: f32, t: &Tokens, window: &Window) -> Div {
+    let shown = prs_shown(prs, width, window);
+    let mut line = div()
+        .w_full()
+        .h(fu(14.))
+        .flex()
+        .items_center()
+        .gap(fu(3.))
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_size(fu(LIVE_SIZE))
+        .line_height(fu(14.))
+        .font_weight(FontWeight::NORMAL)
+        .font_features(fonts::tabular())
+        .text_color(t.text_tertiary);
+    // Each number, then its mark; 8 between one pull request and the next.
+    for (i, pr) in prs.iter().take(shown).enumerate() {
+        line = if i == 0 {
+            line.child(pr.label.clone())
+        } else {
+            line.child(div().ml(fu(PR_GAP - 3.0)).child(pr.label.clone()))
+        };
+        line = line.children(pr.checks.map(|c| pr_mark(c, t)));
+    }
+    line.when(shown < prs.len(), |d| d.child(div().ml(fu(PR_GAP - 3.0)).child("…")))
+}
+
+/// RAIL-202: the edge light over a working chip's frame, `w`×`h` units:
+/// an arc a quarter of the way round its edge at `phase` of its lap, 1 unit
+/// wide, in `color` at 30% at its middle, fading in to it and out again.
+/// Two paths, each half filled with a gradient along it.
+fn edge_light(phase: f32, (w, h): (f32, f32), color: Rgba, z: f32) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            // Points along each half, close enough to round a corner.
+            const EACH: usize = 12;
+            let width = z;
+            let inset = px(width / 2.0);
+            let mid = gpui::Bounds::from_corners(
+                point(bounds.origin.x + inset, bounds.origin.y + inset),
+                point(bounds.right() - inset, bounds.bottom() - inset),
+            );
+            let r = CHIP_RADIUS * z - width / 2.0;
+            let at = |u: f32| crate::theme::ai::outline(mid, r, phase + LIGHT_SHARE * u);
+            let (clear, peak) = (fade(color, 0.0), fade(color, LIGHT_ALPHA));
+            for (u0, from, to) in [(0.0, clear, peak), (0.5, peak, clear)] {
+                let mut path = PathBuilder::stroke(px(width));
+                let start = at(u0);
+                path.move_to(start);
+                for k in 1..=EACH {
+                    path.line_to(at(u0 + 0.5 * k as f32 / EACH as f32));
+                }
+                // The gradient runs from the half's start to its end, as a
+                // CSS angle: clockwise from up.
+                let end = at(u0 + 0.5);
+                let (dx, dy) = (f32::from(end.x - start.x), f32::from(end.y - start.y));
+                let angle = dx.atan2(-dy).to_degrees().rem_euclid(360.0);
+                if let Ok(path) = path.build() {
+                    window.paint_path(
+                        path,
+                        gpui::linear_gradient(
+                            angle,
+                            gpui::linear_color_stop(from, 0.0),
+                            gpui::linear_color_stop(to, 1.0),
+                        ),
+                    );
+                }
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .w(fu(w))
+    .h(fu(h))
 }
 
 /// RAIL-044: what a chip's stub reads: `T-41`, or, with no number yet, its
@@ -1027,6 +1328,83 @@ mod tests {
         assert_eq!(lines[0], "Internati-");
         assert!(lines[1].ends_with('…') && measure(&lines[1]) <= 64.0, "{lines:?}");
         assert_eq!(ellipsized("Fits", 64.0, &measure), "Fits");
+    }
+
+    #[test]
+    fn rail_200_says_how_long_a_ticket_has_been_working() {
+        let min = 60_000.0;
+        assert_eq!(working_time(0.0), "<1m");
+        assert_eq!(working_time(59_999.0), "<1m");
+        assert_eq!(working_time(-5.0), "<1m", "a clock behind its stamp");
+        assert_eq!(working_time(min), "1m");
+        assert_eq!(working_time(12.0 * min + 30_000.0), "12m");
+        assert_eq!(working_time(60.0 * min), "1h");
+        assert_eq!(working_time(64.0 * min), "1h 4m");
+        assert_eq!(working_time(23.0 * 60.0 * min + 59.0 * min), "23h 59m");
+        assert_eq!(working_time(24.0 * 60.0 * min), "1d");
+        assert_eq!(working_time(51.0 * 60.0 * min + 20.0 * min), "2d 3h");
+        // It ticks over at the next whole minute.
+        assert_eq!(next_minute(0.0), Duration::from_secs(60));
+        assert_eq!(next_minute(12.0 * min + 45_000.0), Duration::from_secs(15));
+    }
+
+    #[test]
+    fn rail_200_a_live_step_is_the_tool_and_what_it_acted_on() {
+        let step = |tool: Option<&str>, activity: Option<&str>| SessionStep {
+            tool: tool.map(str::to_owned),
+            activity: activity.map(str::to_owned),
+        };
+        assert_eq!(live_step(&step(Some("Read"), Some("ticket.rs"))), "Read ticket.rs");
+        assert_eq!(
+            live_step(&step(Some("Bash"), Some("cargo test \\\n  -p nodus-ui\n"))),
+            "Bash cargo test \\ -p nodus-ui",
+            "one line"
+        );
+        assert_eq!(live_step(&step(Some("TaskList"), None)), "TaskList");
+        assert_eq!(live_step(&step(Some("Grep"), Some("  "))), "Grep");
+        assert_eq!(live_step(&step(None, Some("The chip is alive."))), "The chip is alive.");
+        assert_eq!(live_step(&step(None, None)), "");
+    }
+
+    #[test]
+    fn rail_200_the_pr_line_has_the_cards_pull_requests_else_the_tickets() {
+        let pr = |number: u64, state: Option<PrState>, checks: Option<PrChecks>| CardPr {
+            checks,
+            state,
+            ..CardPr::found(&format!("https://github.com/acme/shop/pull/{number}")).unwrap()
+        };
+        let mark = |label: &str, checks: Option<PrChecks>| PrMark {
+            label: label.into(),
+            checks,
+        };
+        let results = ["https://github.com/acme/shop/pull/90".to_owned()];
+        // Its session's card's, each with its checks while it's open.
+        let card = [
+            pr(211, Some(PrState::Open), Some(PrChecks::Passed)),
+            pr(212, Some(PrState::Open), Some(PrChecks::Failed)),
+            pr(213, Some(PrState::Draft), Some(PrChecks::Pending)),
+            pr(214, Some(PrState::Merged), Some(PrChecks::Passed)),
+            pr(215, None, None),
+            pr(211, Some(PrState::Open), Some(PrChecks::Passed)),
+        ];
+        assert_eq!(
+            pr_marks(&card, &results),
+            [
+                mark("#211", Some(PrChecks::Passed)),
+                mark("#212", Some(PrChecks::Failed)),
+                mark("#213", None),
+                mark("#214", None),
+                mark("#215", None),
+            ]
+        );
+        assert_eq!(
+            pr_marks(&[pr(7, Some(PrState::Open), Some(PrChecks::Pending))], &[]),
+            [mark("#7", Some(PrChecks::Pending))],
+            "running, a hollow ring"
+        );
+        // With none on the card, the ticket's own, with no marks.
+        assert_eq!(pr_marks(&[], &results), [mark("#90", None)]);
+        assert!(pr_marks(&[], &[]).is_empty(), "the line is empty");
     }
 
     #[test]

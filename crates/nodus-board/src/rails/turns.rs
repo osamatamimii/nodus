@@ -76,12 +76,13 @@ impl Board {
     /// report goes: a try is judged by its own (RAIL-064). None when it
     /// isn't waiting any more.
     pub fn claim_ticket(&self, project_id: &str, ticket_id: &str) -> Option<BoardTicket> {
+        let now = self.now();
         let claimed = self.store.update(|state| {
             let ticket = state.board_mut(project_id).tickets.get_mut(ticket_id)?;
             if ticket.status != TicketStatus::Waiting {
                 return None;
             }
-            ticket.status = TicketStatus::Working;
+            ticket.set_working(now);
             ticket.tries = (ticket.tries + 1).min(2);
             ticket.report = None;
             ticket.reason = None;
@@ -345,6 +346,7 @@ impl Board {
     /// RAIL-062: a working ticket whose session waits for the user mid-turn
     /// needs them; working again, it's `working` again.
     pub fn ticket_session_waiting(&self, project_id: &str, ticket_id: &str, waiting: bool) {
+        let now = self.now();
         let changed = self.store.update(|state| {
             let Some(t) = state.board_mut(project_id).tickets.get_mut(ticket_id) else {
                 return false;
@@ -357,7 +359,7 @@ impl Board {
                     true
                 }
                 (false, TicketStatus::NeedsYou) if waits => {
-                    t.status = TicketStatus::Working;
+                    t.set_working(now);
                     t.reason = None;
                     true
                 }
@@ -376,6 +378,7 @@ impl Board {
     /// judged by its own report (RAIL-063). Not one a view holds
     /// (TICKET-053), nor a loose one whose session isn't its ▶'s (TICKET-032).
     pub fn ticket_prompted(&self, project_id: &str, ticket_id: &str, session_id: &str) {
+        let now = self.now();
         let changed = self.store.update(|state| {
             let board = state.board_mut(project_id);
             let Some(ticket) = board.tickets.get(ticket_id) else {
@@ -396,7 +399,7 @@ impl Board {
                 t.tries = 1;
                 t.report = None;
             }
-            t.status = TicketStatus::Working;
+            t.set_working(now);
             t.reason = None;
             true
         });
@@ -410,6 +413,7 @@ impl Board {
     /// deliver into its session; None when it has had both tries, or its
     /// session isn't on the board.
     pub fn retry_after_failure(&self, project_id: &str, ticket_id: &str, failure: &TryFailure) -> Option<Retry> {
+        let now = self.now();
         let retry = self.store.update(|state| {
             let board = state.board_mut(project_id);
             let ticket = board.tickets.get(ticket_id)?;
@@ -422,7 +426,7 @@ impl Board {
                 .to_owned();
             let prompt = text::retry_prompt(ticket, failure, super::checks::told_to_run(board, ticket), None);
             let t = board.tickets.get_mut(ticket_id)?;
-            t.status = TicketStatus::Working;
+            t.set_working(now);
             t.tries = 2;
             t.report = None;
             t.reason = None;

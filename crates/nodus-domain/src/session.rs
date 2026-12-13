@@ -48,6 +48,28 @@ pub struct SessionMeta {
     pub created_at: f64,
     pub updated_at: f64,
     pub transcript_path: String,
+    /// Its latest steps, oldest first: at most [`SessionStep::KEPT`]
+    /// (23 RAIL-200, RAIL-203).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<SessionStep>,
+}
+
+/// One step of a session's: a tool call, or what it said (read as HOST-197
+/// reads an agent's).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionStep {
+    /// The tool it ran, when the step was a tool call.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    /// One line on it: what the tool acted on, or what it said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub activity: Option<String>,
+}
+
+impl SessionStep {
+    /// How many of a session's latest steps its meta keeps.
+    pub const KEPT: usize = 3;
 }
 
 /// A subagent a session started with Claude's Agent tool. Claude Code keeps its

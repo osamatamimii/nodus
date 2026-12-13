@@ -132,9 +132,9 @@ impl Render for NativeTooltip {
     }
 }
 
-/// A tooltip's bubble with its lines, as a native one looks: for a hint
-/// the app shows itself in the tooltip style.
-pub fn bubble(dark: bool, text: &str) -> gpui::Div {
+/// A tooltip's bubble with nothing in it yet, as a native one looks: its
+/// fill, edge, corners, shadow and padding, and its text colour.
+pub fn frame(dark: bool) -> gpui::Div {
     let (bg, fg, edge) = if dark {
         (
             rgba(43, 43, 45, 0.98),
@@ -154,10 +154,16 @@ pub fn bubble(dark: bool, text: &str) -> gpui::Div {
         .border(px(0.5))
         .border_color(edge)
         .shadow(vec![shadow(0., 2., 8., 0., rgba(0, 0, 0, 0.18))])
+        .text_color(fg)
+}
+
+/// A tooltip's bubble with its lines, as a native one looks: for a hint
+/// the app shows itself in the tooltip style.
+pub fn bubble(dark: bool, text: &str) -> gpui::Div {
+    frame(dark)
         .font_family(fonts::UI)
         .text_size(TEXT_XS)
         .line_height(px(14.))
-        .text_color(fg)
         .max_w(px(320.))
         .children(
             text.split('\n')

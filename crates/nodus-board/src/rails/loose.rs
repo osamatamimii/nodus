@@ -92,6 +92,7 @@ impl Board {
     /// tries, is stopped first, so two never work in its worktree.
     pub fn claim_here(&self, project_id: &str, ticket_id: &str) -> Result<BoardTicket, BoardError> {
         let mut effects = Effects::default();
+        let now = self.now();
         let ticket = self.store.update(|state| {
             let board = state.board_mut(project_id);
             let Some(ticket) = board.tickets.get(ticket_id).cloned() else {
@@ -104,7 +105,7 @@ impl Board {
                 let_go(board, &ticket, &mut effects);
             }
             let t = board.tickets.get_mut(ticket_id).expect("just found");
-            t.status = TicketStatus::Working;
+            t.set_working(now);
             t.tries = 1;
             t.report = None;
             t.reason = None;

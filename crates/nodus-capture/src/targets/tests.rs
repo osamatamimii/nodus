@@ -42,6 +42,7 @@ impl CaptureSessions for FakeSessions {
             created_at: 0.0,
             updated_at: *updated_at,
             transcript_path: format!("{repo_path}/{session_id}.jsonl"),
+            steps: Vec::new(),
         })
     }
 
