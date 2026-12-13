@@ -25,7 +25,8 @@ use nodus_board::rails::stations::{self, Extras};
 use nodus_board::rails::{NewTicket, RailPatch, TicketPatch, checks, loose, outputs};
 use nodus_core::{CommandResult, Nodus, TicketDraft};
 use nodus_domain::{
-    BoardRail, BoardSnapshot, BoardTicket, PauseWhy, RailMode, RailProcessor, Rect, TicketStatus, Transfer, js,
+    BoardRail, BoardSnapshot, BoardTicket, PauseWhy, RailMode, RailProcessor, Rect, SessionCard, TicketStatus,
+    Transfer, js,
 };
 use nodus_voice::controller::Phase;
 
@@ -1942,8 +1943,8 @@ impl BoardCanvas {
         cx.notify();
     }
 
-    /// TICKET-021: a ticket's latest session in the session window, or its
-    /// card to edit when it has none yet.
+    /// TICKET-021: a ticket's latest session in the session window, a done
+    /// one's too, or its card to edit when it has none yet.
     pub(crate) fn open_ticket(&mut self, id: &str, cx: &mut Context<'_, Self>) {
         // SRV-231, RAIL-170: on a read-only board a click opens nothing; its
         // card still shows while the pointer rests on it.
@@ -1952,18 +1953,14 @@ impl BoardCanvas {
         }
         let Some(ticket) = self.ticket(id).cloned() else { return };
         self.rails.hover = None;
-        let session = ticket.latest_session().map(str::to_owned).filter(|s| {
-            self.source
-                .as_ref()
-                .is_some_and(|b| b.cards.iter().any(|c| &c.node.session_id == s && !c.node.archived))
-        });
-        match session {
-            Some(session) => self.state.update(cx, |s, cx| s.open_terminal(&session, cx)),
-            None if !self.rails_locked() => {
+        let cards = self.source.as_ref().map_or(&[][..], |b| &b.cards[..]);
+        match ticket_click(&ticket, cards, self.rails_locked()) {
+            TicketClick::Session(session) => self.state.update(cx, |s, cx| s.open_terminal(&session, cx)),
+            TicketClick::Edit => {
                 self.rails.edit = Some(ticket.id);
                 cx.notify();
             }
-            None => {}
+            TicketClick::Nothing => {}
         }
     }
 
@@ -2458,6 +2455,30 @@ impl BoardCanvas {
     }
 }
 
+/// TICKET-021: what a click on a ticket opens.
+#[derive(Debug, PartialEq, Eq)]
+pub enum TicketClick {
+    /// Its latest session, in the session window.
+    Session(String),
+    /// Its card, to edit.
+    Edit,
+    Nothing,
+}
+
+/// TICKET-021: a ticket's latest session while its card is on the board,
+/// archived too, as a done ticket's is; else its card to edit, unless the
+/// rails can't be changed from here.
+pub fn ticket_click(ticket: &BoardTicket, cards: &[SessionCard], locked: bool) -> TicketClick {
+    let session = ticket
+        .latest_session()
+        .filter(|s| cards.iter().any(|c| c.node.session_id == *s));
+    match session {
+        Some(session) => TicketClick::Session(session.to_owned()),
+        None if !locked => TicketClick::Edit,
+        None => TicketClick::Nothing,
+    }
+}
+
 /// How many arrows to rails the rail `link` leaves from has.
 fn rails_after(board: &BoardSnapshot, link: &nodus_domain::BoardLink) -> usize {
     let Some(from) = link.from.node.as_deref() else {
@@ -2610,6 +2631,50 @@ mod tests {
         assert_eq!(transfer_of(&board, &board.links[0]), Some(Transfer::Move));
         assert!(BoardCanvas::moves_alone(&board, &board.links[0]));
         assert!(!BoardCanvas::moves_alone(&board, &board.links[3]));
+    }
+
+    #[test]
+    fn ticket_021_a_click_opens_its_latest_session_done_or_not() {
+        let ticket = |status: &str, sessions: &[&str]| -> BoardTicket {
+            serde_json::from_value(serde_json::json!({
+                "id": "t", "number": 1, "title": "T", "brief": "B", "source": { "kind": "you" },
+                "rail": "r", "status": status, "since": 0, "createdAt": 0, "sessions": sessions,
+            }))
+            .unwrap()
+        };
+        let card = |id: &str, archived: bool| -> SessionCard {
+            serde_json::from_value(serde_json::json!({
+                "sessionId": id, "x": 0, "y": 0, "archived": archived, "createdAt": 0,
+                "status": "done", "live": false,
+            }))
+            .unwrap()
+        };
+        let open = |s: &str| TicketClick::Session(s.to_owned());
+        // A working ticket's live session.
+        let cards = [card("s1", true), card("s2", false)];
+        assert_eq!(
+            ticket_click(&ticket("working", &["s1", "s2"]), &cards, false),
+            open("s2")
+        );
+        // A done one's, archived as it finished.
+        let cards = [card("s1", true), card("s2", true)];
+        assert_eq!(ticket_click(&ticket("done", &["s1", "s2"]), &cards, false), open("s2"));
+        assert_eq!(
+            ticket_click(&ticket("done", &["s2"]), &cards, true),
+            open("s2"),
+            "rails that can't be changed still open a session"
+        );
+        // No session yet: its card, to edit, where the rails can be changed.
+        assert_eq!(ticket_click(&ticket("waiting", &[]), &cards, false), TicketClick::Edit);
+        assert_eq!(
+            ticket_click(&ticket("waiting", &[]), &cards, true),
+            TicketClick::Nothing
+        );
+        // Its session's card gone from the board: nothing to show it in.
+        assert_eq!(
+            ticket_click(&ticket("done", &["gone"]), &cards, false),
+            TicketClick::Edit
+        );
     }
 
     #[test]
