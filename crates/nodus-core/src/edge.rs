@@ -1167,6 +1167,9 @@ mod tests {
         assert_eq!(developer_id("     0 valid identities found\n", TEAM), None);
     }
 
+    // Edge builds are made on a Mac, so this is a Unix PATH; Windows joins the
+    // home folder with backslashes.
+    #[cfg(unix)]
     #[test]
     fn edge_006_puts_rustups_cargo_on_the_path() {
         let path = |vars: &[(&str, &str)]| {
@@ -1284,6 +1287,7 @@ mod tests {
         assert_eq!(env["NODUS_BUILD_COMMIT"], sha('a'));
         assert_eq!(env["CARGO_TARGET_DIR"], edge.join("target").to_string_lossy());
         assert!(!env.keys().any(|key| key.starts_with("APPLE_")), "no notarizing");
+        #[cfg(unix)]
         assert_eq!(env["PATH"], "/usr/bin:/bin:/Users/example/.cargo/bin");
 
         assert_eq!(world.staged(), [("a".to_owned(), 1, vec![change('a')])]);
