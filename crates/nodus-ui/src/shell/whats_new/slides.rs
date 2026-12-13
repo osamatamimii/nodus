@@ -48,6 +48,20 @@ pub const SLIDES: &[Slide] = &[
     PAIR_A_PHONE,
     Slide {
         version: "1.0.64",
+        title: "Rails, redrawn",
+        text: "Tickets glide into Working, show Claude’s latest step, then fold into the Finished row.",
+        light: shot!("1.0.64-rail-at-work-light"),
+        dark: shot!("1.0.64-rail-at-work-dark"),
+    },
+    Slide {
+        version: "1.0.64",
+        title: "Peek at the work",
+        text: "Rest on a working ticket to see Claude’s last steps. What waits on it stays lit.",
+        light: shot!("1.0.64-rail-peek-light"),
+        dark: shot!("1.0.64-rail-peek-dark"),
+    },
+    Slide {
+        version: "1.0.64",
         title: "Nodus counts what gets used",
         text: "Which features, never what you type, your code or files. Settings › Privacy turns it off.",
         light: shot!("1.0.64-counting-light"),
