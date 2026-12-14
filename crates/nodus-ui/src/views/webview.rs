@@ -88,7 +88,9 @@ pub struct WindowParent(raw_window_handle::RawWindowHandle);
 impl WindowParent {
     pub fn of(window: &Window) -> anyhow::Result<Self> {
         use raw_window_handle::HasWindowHandle as _;
-        Ok(Self(window.window_handle().map_err(|e| anyhow::anyhow!("{e}"))?.as_raw()))
+        Ok(Self(
+            window.window_handle().map_err(|e| anyhow::anyhow!("{e}"))?.as_raw(),
+        ))
     }
 }
 
