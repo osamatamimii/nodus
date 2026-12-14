@@ -188,6 +188,9 @@ impl PageWebview {
                 .with_default_context_menus(false)
                 .with_browser_accelerator_keys(false)
         };
+        #[cfg(windows)]
+        let webview = builder.build_as_child(window)?;
+        #[cfg(not(windows))]
         let webview = builder.build_as_child(&*window)?;
         #[cfg(target_os = "macos")]
         let container = {
