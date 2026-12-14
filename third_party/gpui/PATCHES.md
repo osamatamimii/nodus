@@ -230,6 +230,12 @@ Measured on the parity world's storefront board with one new session (`bench.py`
 
 The window keeps the last input's modality, and while it's the keyboard, no hitbox is hovered (hover is suppressed under keyboard navigation). A file dragged in from Finder arrives as `FileDropEvent`s, which GPUI turns into mouse moves and a mouse up, but the modality was read from the event before it was turned, so it stayed the keyboard's. While a drag lasts, macOS sends the window no mouse moves of its own. So a file dropped after any key pressed in the window found no drop target: pictures (SHAPE-008) and markdown files (spec 24, DOC-070) dropped on the board did nothing. `Entered`, `Pending` and `Submit` now set the mouse modality, as the moves they become would (`dispatch_event` in `window.rs`, in both copies). Checked with the test driver: Esc, then a drop of a picture and two markdown files on the board, went up where it landed; before, nothing did.
 
+### 24. Foreground tasks wait out a draw on Windows (Nodus)
+
+Symptom: on Windows, Nodus closed with "RefCell already borrowed" (`async_context.rs:66` or `:178`, the borrow begun in `window.rs` inside the frame) when a board with a view's page opened, or when a press made the page go live or take its snapshot. WebView2's COM calls run a modal message loop, so the wake for queued foreground tasks (`WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD`) arrived inside the frame, and a task that updated the app found it borrowed.
+
+Fix: `DrawCoordinator` (`gpui-pre-windows/src/events.rs`) also knows when `run_foreground_task` is running; a wake that arrives during a draw or a task is deferred and posted again as soon as the draw or task unwinds (`defer_tasks`, `TasksGuard`, `post_deferred_tasks`). Nothing changes when no wake re-enters.
+
 ## Verification
 
 - `crates/nodus-ui/examples/effects.rs` (see `git show 85fc86a:migration/tracks/gpui-fork.md`): frosted panels at blur 30/saturate 1.8 and 20/1.6 over moving cards, a note rotated 3–7° with CoreText-rendered text, a 3° sticker, the pad's sheet turning about its top edge, `group_opacity` beside `.opacity`, hit testing through the rotation (synthetic mouse moves; the window never takes focus), and a capture written to PNG. `EFFECTS_STRICT=1` exits 1 if a check fails; CI runs it on macOS and Windows.

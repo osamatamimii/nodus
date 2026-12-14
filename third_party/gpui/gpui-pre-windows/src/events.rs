@@ -43,12 +43,57 @@ pub(crate) struct DrawCoordinator {
     /// nest GPUI draws. Nested draws are wasted work whose output is
     /// immediately redrawn, so we defer them instead.
     drawing: Cell<bool>,
+    /// Nodus patch: whether the main thread is inside `run_foreground_task`.
+    tasks_running: Cell<bool>,
+    /// Nodus patch: foreground tasks that arrived re-entrantly (a COM call
+    /// such as WebView2's pumps messages) while a draw or another task had
+    /// the app borrowed; running them then panics ("RefCell already
+    /// borrowed", async_context.rs). The wake is posted again once the
+    /// draw or task unwinds: the platform window and its validation number.
+    deferred_tasks: Cell<Option<(HWND, usize)>>,
 }
 
 impl DrawCoordinator {
     pub(crate) fn new() -> Self {
         Self {
             drawing: Cell::new(false),
+            tasks_running: Cell::new(false),
+            deferred_tasks: Cell::new(None),
+        }
+    }
+
+    /// Nodus patch: whether foreground tasks must wait (see `deferred_tasks`).
+    pub(crate) fn tasks_must_wait(&self) -> bool {
+        self.drawing.get() || self.tasks_running.get()
+    }
+
+    /// Nodus patch: asks for the task wake to be posted again once the draw
+    /// or task in progress unwinds.
+    pub(crate) fn defer_tasks(&self, platform_window: HWND, validation_number: usize) {
+        self.deferred_tasks.set(Some((platform_window, validation_number)));
+    }
+
+    /// Nodus patch: marks the main thread inside `run_foreground_task`.
+    pub(crate) fn begin_tasks(&self) -> TasksGuard<'_> {
+        self.tasks_running.set(true);
+        TasksGuard { coordinator: self }
+    }
+
+    /// Posts the deferred task wake once nothing holds the app.
+    fn post_deferred_tasks(&self) {
+        if self.tasks_must_wait() {
+            return;
+        }
+        if let Some((hwnd, validation_number)) = self.deferred_tasks.take() {
+            unsafe {
+                PostMessageW(
+                    Some(hwnd),
+                    WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD,
+                    WPARAM(validation_number),
+                    LPARAM(0),
+                )
+                .log_err();
+            }
         }
     }
 
@@ -74,6 +119,19 @@ struct DrawWindowGuard<'a> {
 impl Drop for DrawWindowGuard<'_> {
     fn drop(&mut self) {
         self.coordinator.drawing.set(false);
+        self.coordinator.post_deferred_tasks();
+    }
+}
+
+/// Nodus patch: the span of `run_foreground_task` (see `DrawCoordinator`).
+pub(crate) struct TasksGuard<'a> {
+    coordinator: &'a DrawCoordinator,
+}
+
+impl Drop for TasksGuard<'_> {
+    fn drop(&mut self) {
+        self.coordinator.tasks_running.set(false);
+        self.coordinator.post_deferred_tasks();
     }
 }
 
