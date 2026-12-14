@@ -153,6 +153,13 @@ pub struct Frames {
     pub settle_scheduled: bool,
     /// The board's ink this frame, for the overlays over live pages.
     pub ink: Option<super::ink::BoardInk>,
+    /// Frames whose webview a task is making (Windows, `make_later`), and
+    /// the board they're for: `clear` moves `board_gen` on, and a webview
+    /// made for an earlier board is dropped.
+    #[cfg(windows)]
+    making: Vec<(String, Slot)>,
+    #[cfg(windows)]
+    board_gen: u64,
 }
 
 #[derive(Clone)]
@@ -187,6 +194,10 @@ pub fn frames(cx: &mut App) -> Rc<RefCell<Frames>> {
         check_scheduled: false,
         settle_scheduled: false,
         ink: None,
+        #[cfg(windows)]
+        making: Vec::new(),
+        #[cfg(windows)]
+        board_gen: 0,
     }));
     cx.set_global(FramesGlobal(frames.clone()));
     frames
@@ -226,6 +237,11 @@ impl Frames {
         self.project_id = None;
         self.canvas = None;
         self.ink = None;
+        #[cfg(windows)]
+        {
+            self.making.clear();
+            self.board_gen += 1;
+        }
     }
 }
 
@@ -343,51 +359,53 @@ pub fn sync_board(canvas: &mut BoardCanvas, window: &mut Window, cx: &mut Contex
             None => {
                 let id = f.next_id;
                 f.next_id += 1;
-                let made = PageWebview::new(
-                    window,
+                let background = view.has_background();
+                let fresh = Fresh {
                     id,
-                    &view.id,
-                    view.version,
-                    &view.title,
-                    view.has_background().then_some(t.bg_elevated),
-                    nodus.clone(),
-                    f.tx.clone(),
-                    f.answers.clone(),
-                );
-                match made {
-                    Ok(web) => f.frames.push(Frame {
-                        web: {
-                            web.set_dark(t.dark);
-                            web
-                        },
+                    project_id: canvas.project_id.clone(),
+                    view_id: view.id.clone(),
+                    slot,
+                    version: view.version,
+                    title: view.title.clone(),
+                    background,
+                    dark: t.dark,
+                };
+                #[cfg(windows)]
+                {
+                    let key = (view.id.clone(), slot);
+                    if !f.making.contains(&key) {
+                        f.making.push(key);
+                        let board_gen = f.board_gen;
+                        make_later(
+                            &rc,
+                            board_gen,
+                            fresh,
+                            background.then_some(t.bg_elevated),
+                            nodus.clone(),
+                            f.tx.clone(),
+                            f.answers.clone(),
+                            window,
+                            cx,
+                        );
+                    }
+                }
+                #[cfg(not(windows))]
+                {
+                    let made = PageWebview::new(
+                        window,
                         id,
-                        project_id: canvas.project_id.clone(),
-                        view_id: view.id.clone(),
-                        slot,
-                        version: view.version,
-                        title: view.title.clone(),
-                        background: view.has_background(),
-                        live: true,
-                        snapshot: None,
-                        snapshot_at: None,
-                        dirty: true,
-                        pending: false,
-                        drawn: false,
-                        geometry: None,
-                        probe: None,
-                        occluded: false,
-                        holes: Vec::new(),
-                        want: false,
-                        retry_at: None,
-                        failed: 0,
-                        ink: None,
-                        hovered: false,
-                        tooltip: false,
-                        zoom_changed: None,
-                        resized: None,
-                        loaded: false,
-                    }),
-                    Err(err) => tracing::warn!("[views] couldn't make a webview: {err}"),
+                        &view.id,
+                        view.version,
+                        &view.title,
+                        background.then_some(t.bg_elevated),
+                        nodus.clone(),
+                        f.tx.clone(),
+                        f.answers.clone(),
+                    );
+                    match made {
+                        Ok(web) => f.frames.push(fresh.frame(web)),
+                        Err(err) => tracing::warn!("[views] couldn't make a webview: {err}"),
+                    }
                 }
             }
         }
@@ -396,6 +414,109 @@ pub fn sync_board(canvas: &mut BoardCanvas, window: &mut Window, cx: &mut Contex
     for fr in &mut f.frames {
         fr.drawn = false;
     }
+}
+
+/// A frame about to have its webview.
+struct Fresh {
+    id: u64,
+    project_id: String,
+    view_id: String,
+    slot: Slot,
+    version: u32,
+    title: String,
+    background: bool,
+    dark: bool,
+}
+
+impl Fresh {
+    fn frame(self, web: PageWebview) -> Frame {
+        web.set_dark(self.dark);
+        Frame {
+            web,
+            id: self.id,
+            project_id: self.project_id,
+            view_id: self.view_id,
+            slot: self.slot,
+            version: self.version,
+            title: self.title,
+            background: self.background,
+            live: true,
+            snapshot: None,
+            snapshot_at: None,
+            dirty: true,
+            pending: false,
+            drawn: false,
+            geometry: None,
+            probe: None,
+            occluded: false,
+            holes: Vec::new(),
+            want: false,
+            retry_at: None,
+            failed: 0,
+            ink: None,
+            hovered: false,
+            tooltip: false,
+            zoom_changed: None,
+            resized: None,
+            loaded: false,
+        }
+    }
+}
+
+/// Makes a frame's webview from a task, with nothing borrowed (Windows).
+/// WebView2 runs the message loop while it makes the webview, and GPUI's
+/// queued tasks run in it; made inside the draw, as `sync_board` is, a task
+/// that updates the app finds it borrowed and the app panics ("RefCell
+/// already borrowed", async_context.rs).
+#[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
+fn make_later(
+    rc: &Rc<RefCell<Frames>>,
+    board_gen: u64,
+    fresh: Fresh,
+    background: Option<gpui::Rgba>,
+    nodus: nodus_core::Nodus,
+    tx: UnboundedSender<Incoming>,
+    answers: UnboundedSender<Answer>,
+    window: &mut Window,
+    cx: &mut Context<'_, BoardCanvas>,
+) {
+    let rc = rc.clone();
+    cx.spawn_in(window, async move |this, cx| {
+        let key = (fresh.view_id.clone(), fresh.slot);
+        // The handle is read with the app borrowed; the webview is made
+        // after, with nothing borrowed.
+        let parent = cx.update(|window, _| super::webview::WindowParent::of(window));
+        let made = match parent {
+            Ok(Ok(parent)) => PageWebview::new(
+                &parent,
+                fresh.id,
+                &fresh.view_id,
+                fresh.version,
+                &fresh.title,
+                background,
+                nodus,
+                tx,
+                answers,
+            ),
+            Ok(Err(err)) => Err(err),
+            Err(err) => Err(err),
+        };
+        {
+            let mut f = rc.borrow_mut();
+            if f.board_gen != board_gen {
+                return;
+            }
+            f.making.retain(|k| k != &key);
+            match made {
+                Ok(web) if f.get(&key.0, key.1).is_none() => f.frames.push(fresh.frame(web)),
+                Ok(_) => {}
+                Err(err) => tracing::warn!("[views] couldn't make a webview: {err}"),
+            }
+        }
+        let _ = this.update(cx, |_, cx| cx.notify());
+    })
+    .detach();
 }
 
 /// The frames as the test driver reports them: which views have a webview,

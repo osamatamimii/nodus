@@ -68,6 +68,39 @@ pub fn css_color(c: Rgba) -> String {
     format!("#{:02x}{:02x}{:02x}", ch(c.r), ch(c.g), ch(c.b))
 }
 
+/// The window a frame's webview is made in. On Windows it's the window's
+/// handle, not the `Window`: WebView2 runs the message loop while it makes a
+/// webview, and GPUI's queued tasks run with it, so a webview made while the
+/// app is borrowed (inside a draw) panics with "RefCell already borrowed".
+/// The frames make theirs from a task instead, with nothing borrowed
+/// (`frames::make_later`).
+#[cfg(windows)]
+pub type Parent<'a> = &'a WindowParent;
+#[cfg(not(windows))]
+pub type Parent<'a> = &'a mut Window;
+
+/// A window's handle, to make a webview in without borrowing the app.
+#[cfg(windows)]
+#[derive(Clone, Copy)]
+pub struct WindowParent(raw_window_handle::RawWindowHandle);
+
+#[cfg(windows)]
+impl WindowParent {
+    pub fn of(window: &Window) -> anyhow::Result<Self> {
+        use raw_window_handle::HasWindowHandle as _;
+        Ok(Self(window.window_handle().map_err(|e| anyhow::anyhow!("{e}"))?.as_raw()))
+    }
+}
+
+#[cfg(windows)]
+impl raw_window_handle::HasWindowHandle for WindowParent {
+    fn window_handle(&self) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
+        // SAFETY: taken from the open window just before the webview is
+        // made in it (`frames::make_later`), on the same thread.
+        Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(self.0) })
+    }
+}
+
 /// A frame's webview.
 pub struct PageWebview {
     pub frame: u64,
@@ -90,7 +123,7 @@ impl PageWebview {
     /// Makes the webview for frame `frame` of a view, in `window`.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        window: &mut Window,
+        window: Parent<'_>,
         frame: u64,
         view_id: &str,
         version: u32,
