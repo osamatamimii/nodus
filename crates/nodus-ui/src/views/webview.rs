@@ -87,10 +87,9 @@ pub struct WindowParent(raw_window_handle::RawWindowHandle);
 #[cfg(windows)]
 impl WindowParent {
     pub fn of(window: &Window) -> anyhow::Result<Self> {
-        use raw_window_handle::HasWindowHandle as _;
-        Ok(Self(
-            window.window_handle().map_err(|e| anyhow::anyhow!("{e}"))?.as_raw(),
-        ))
+        // The trait's, not GPUI's own `Window::window_handle`.
+        let handle = raw_window_handle::HasWindowHandle::window_handle(window).map_err(|e| anyhow::anyhow!("{e}"))?;
+        Ok(Self(handle.as_raw()))
     }
 }
 
