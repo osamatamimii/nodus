@@ -974,8 +974,15 @@ impl PlatformWindow for WindowsWindow {
         self.state.callbacks.request_frame.set(Some(callback));
     }
 
-    fn on_input(&self, callback: Box<dyn FnMut(PlatformInput) -> DispatchEventResult>) {
-        self.state.callbacks.input.set(Some(callback));
+    fn on_input(&self, mut callback: Box<dyn FnMut(PlatformInput) -> DispatchEventResult>) {
+        // Nodus patch: input is dispatched with the app borrowed, and a key
+        // draws a dirty window first, outside `draw_window`; foreground tasks
+        // wait it out as they wait out a draw (see `DrawCoordinator`).
+        let coordinator = self.state.draw_coordinator.clone();
+        self.state.callbacks.input.set(Some(Box::new(move |input| {
+            let _holding = coordinator.hold_app();
+            callback(input)
+        })));
     }
 
     fn on_active_status_change(&self, callback: Box<dyn FnMut(bool)>) {

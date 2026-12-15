@@ -1330,10 +1330,10 @@ impl WindowsPlatformInner {
     fn run_foreground_task(&self) -> Option<isize> {
         const MAIN_TASK_TIMEOUT: u128 = 10;
 
-        // Nodus patch: a COM call made while a draw or a task has the app
-        // borrowed (WebView2's, for one) pumps messages, and this wake can
-        // arrive inside it. Running a task then would borrow the app again
-        // and panic; it runs once the draw or task unwinds instead.
+        // Nodus patch: a COM call made while a draw, a task or an input has
+        // the app borrowed (WebView2's, for one) pumps messages, and this
+        // wake can arrive inside it. Running a task then would borrow the app
+        // again and panic; it runs once that span unwinds instead.
         let coordinator = self.state.draw_coordinator.clone();
         if coordinator.tasks_must_wait() {
             coordinator.defer_tasks(
@@ -1342,7 +1342,7 @@ impl WindowsPlatformInner {
             );
             return Some(0);
         }
-        let _running = coordinator.begin_tasks();
+        let _running = coordinator.hold_app();
 
         let start = std::time::Instant::now();
         'tasks: loop {

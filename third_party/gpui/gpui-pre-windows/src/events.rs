@@ -43,13 +43,16 @@ pub(crate) struct DrawCoordinator {
     /// nest GPUI draws. Nested draws are wasted work whose output is
     /// immediately redrawn, so we defer them instead.
     drawing: Cell<bool>,
-    /// Nodus patch: whether the main thread is inside `run_foreground_task`.
-    tasks_running: Cell<bool>,
+    /// Nodus patch: how many spans on the main thread's stack hold the app
+    /// borrowed besides a draw: foreground tasks (`run_foreground_task`, the
+    /// size-move timer's) and input dispatch, where GPUI draws a dirty
+    /// window before a key. They can nest, so it's a depth.
+    app_holds: Cell<usize>,
     /// Nodus patch: foreground tasks that arrived re-entrantly (a COM call
-    /// such as WebView2's pumps messages) while a draw or another task had
-    /// the app borrowed; running them then panics ("RefCell already
+    /// such as WebView2's pumps messages) while a draw, a task or an input
+    /// had the app borrowed; running them then panics ("RefCell already
     /// borrowed", async_context.rs). The wake is posted again once the
-    /// draw or task unwinds: the platform window and its validation number.
+    /// span unwinds: the platform window and its validation number.
     deferred_tasks: Cell<Option<(HWND, usize)>>,
 }
 
@@ -57,26 +60,28 @@ impl DrawCoordinator {
     pub(crate) fn new() -> Self {
         Self {
             drawing: Cell::new(false),
-            tasks_running: Cell::new(false),
+            app_holds: Cell::new(0),
             deferred_tasks: Cell::new(None),
         }
     }
 
     /// Nodus patch: whether foreground tasks must wait (see `deferred_tasks`).
     pub(crate) fn tasks_must_wait(&self) -> bool {
-        self.drawing.get() || self.tasks_running.get()
+        self.drawing.get() || self.app_holds.get() > 0
     }
 
-    /// Nodus patch: asks for the task wake to be posted again once the draw
-    /// or task in progress unwinds.
+    /// Nodus patch: asks for the task wake to be posted again once the draw,
+    /// task or input in progress unwinds.
     pub(crate) fn defer_tasks(&self, platform_window: HWND, validation_number: usize) {
-        self.deferred_tasks.set(Some((platform_window, validation_number)));
+        self.deferred_tasks
+            .set(Some((platform_window, validation_number)));
     }
 
-    /// Nodus patch: marks the main thread inside `run_foreground_task`.
-    pub(crate) fn begin_tasks(&self) -> TasksGuard<'_> {
-        self.tasks_running.set(true);
-        TasksGuard { coordinator: self }
+    /// Nodus patch: marks the main thread inside a span that holds the app
+    /// (see `app_holds`).
+    pub(crate) fn hold_app(&self) -> AppHoldGuard<'_> {
+        self.app_holds.set(self.app_holds.get() + 1);
+        AppHoldGuard { coordinator: self }
     }
 
     /// Posts the deferred task wake once nothing holds the app.
@@ -123,14 +128,15 @@ impl Drop for DrawWindowGuard<'_> {
     }
 }
 
-/// Nodus patch: the span of `run_foreground_task` (see `DrawCoordinator`).
-pub(crate) struct TasksGuard<'a> {
+/// Nodus patch: a span that holds the app (see `DrawCoordinator::app_holds`).
+pub(crate) struct AppHoldGuard<'a> {
     coordinator: &'a DrawCoordinator,
 }
 
-impl Drop for TasksGuard<'_> {
+impl Drop for AppHoldGuard<'_> {
     fn drop(&mut self) {
-        self.coordinator.tasks_running.set(false);
+        let holds = &self.coordinator.app_holds;
+        holds.set(holds.get() - 1);
         self.coordinator.post_deferred_tasks();
     }
 }
@@ -359,9 +365,16 @@ impl WindowsWindowInner {
 
     fn handle_timer_msg(&self, handle: HWND, wparam: WPARAM) -> Option<isize> {
         if wparam.0 == SIZE_MOVE_LOOP_TIMER_ID {
-            let mut runnables = self.main_receiver.clone().try_iter();
-            while let Some(Ok(runnable)) = runnables.next() {
-                WindowsDispatcher::execute_runnable(runnable);
+            // Nodus patch: a COM call pumping messages inside a draw or a
+            // task can dispatch this tick too; its tasks wait for the next
+            // one then, as `run_foreground_task`'s do (see `DrawCoordinator`).
+            let coordinator = &self.state.draw_coordinator;
+            if !coordinator.tasks_must_wait() {
+                let _holding = coordinator.hold_app();
+                let mut runnables = self.main_receiver.clone().try_iter();
+                while let Some(Ok(runnable)) = runnables.next() {
+                    WindowsDispatcher::execute_runnable(runnable);
+                }
             }
             self.handle_paint_msg(handle)
         } else {

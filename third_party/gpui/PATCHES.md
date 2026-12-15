@@ -234,7 +234,7 @@ The window keeps the last input's modality, and while it's the keyboard, no hitb
 
 Symptom: on Windows, Nodus closed with "RefCell already borrowed" (`async_context.rs:66` or `:178`, the borrow begun in `window.rs` inside the frame) when a board with a view's page opened, or when a press made the page go live or take its snapshot. WebView2's COM calls run a modal message loop, so the wake for queued foreground tasks (`WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD`) arrived inside the frame, and a task that updated the app found it borrowed.
 
-Fix: `DrawCoordinator` (`gpui-pre-windows/src/events.rs`) also knows when `run_foreground_task` is running; a wake that arrives during a draw or a task is deferred and posted again as soon as the draw or task unwinds (`defer_tasks`, `TasksGuard`, `post_deferred_tasks`). Nothing changes when no wake re-enters.
+Fix: `DrawCoordinator` (`gpui-pre-windows/src/events.rs`) also counts the spans that hold the app besides a draw: `run_foreground_task`, the size-move timer's tasks (`handle_timer_msg`, which runs them directly while a window is dragged or resized), and input dispatch (`on_input` in `window.rs`: GPUI draws a dirty window before a key, outside `draw_window`, and that paint places the webviews too). A wake that arrives inside any of them is deferred and posted again as soon as it unwinds (`defer_tasks`, `hold_app`, `AppHoldGuard`, `post_deferred_tasks`); a size-move tick inside one skips its tasks for the next tick. They can nest (a key pumped inside a task's COM call), so it's a depth, not a flag. Nothing changes when no wake re-enters.
 
 ## Verification
 
