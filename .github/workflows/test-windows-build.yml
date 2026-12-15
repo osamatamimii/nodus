@@ -1,0 +1,31 @@
+# Fork only: builds the Windows x64 installer from this branch so a fix can
+# be tried on a real Windows machine before it's merged.
+name: Test Windows build
+
+on:
+  push:
+    branches: [test/windows-build]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install && rustup target add x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Installer (x64)
+        run: packaging/windows/installer.sh x64
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: nodus-windows-x64
+          path: dist/Nodus-Setup-x64.exe
