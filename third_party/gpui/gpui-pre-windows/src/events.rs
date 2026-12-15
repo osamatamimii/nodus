@@ -1152,7 +1152,13 @@ impl WindowsWindowInner {
             let handled = !func(input).propagate;
             self.state.callbacks.input.set(Some(func));
 
-            if handled {
+            // Nodus patch: a caption button's press is the OS's even when
+            // the element under it handles the mouse down (the title bar's
+            // caption buttons stop it reaching the bar beneath); returning
+            // here forgot it, and minimize, maximize and close did nothing.
+            let caption_button = button == MouseButton::Left
+                && matches!(wparam.0 as u32, HTMINBUTTON | HTMAXBUTTON | HTCLOSE);
+            if handled && !caption_button {
                 return Some(0);
             }
         } else {
@@ -1196,7 +1202,12 @@ impl WindowsWindowInner {
             let handled = !func(input).propagate;
             self.state.callbacks.input.set(Some(func));
 
-            if handled {
+            // Nodus patch: a caption button pressed and released stays the
+            // OS's, whatever the element under it did with the mouse up.
+            let caption_button = button == MouseButton::Left
+                && matches!(wparam.0 as u32, HTMINBUTTON | HTMAXBUTTON | HTCLOSE)
+                && self.state.nc_button_pressed.get().is_some();
+            if handled && !caption_button {
                 return Some(0);
             }
         } else {

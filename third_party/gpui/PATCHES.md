@@ -236,6 +236,10 @@ Symptom: on Windows, Nodus closed with "RefCell already borrowed" (`async_contex
 
 Fix: `DrawCoordinator` (`gpui-pre-windows/src/events.rs`) also counts the spans that hold the app besides a draw: `run_foreground_task`, the size-move timer's tasks (`handle_timer_msg`, which runs them directly while a window is dragged or resized), and input dispatch (`on_input` in `window.rs`: GPUI draws a dirty window before a key, outside `draw_window`, and that paint places the webviews too). A wake that arrives inside any of them is deferred and posted again as soon as it unwinds (`defer_tasks`, `hold_app`, `AppHoldGuard`, `post_deferred_tasks`); a size-move tick inside one skips its tasks for the next tick. They can nest (a key pumped inside a task's COM call), so it's a depth, not a flag. Nothing changes when no wake re-enters.
 
+### 25. Caption buttons on Windows work under a handled press (Nodus)
+
+Symptom: on Windows, Nodus's minimize, maximize and close buttons did nothing (Win+Up still maximized, File → Exit still quit). The title bar's caption buttons stop the mouse down so it doesn't reach the bar beneath, and `handle_nc_mouse_down_msg` returned as soon as GPUI handled the press, before remembering which caption button it was on, so `handle_nc_mouse_up_msg` had nothing to act on. A left press and release on `HTMINBUTTON`, `HTMAXBUTTON` or `HTCLOSE` now stays the OS's whatever the element under it did with them (`gpui-pre-windows/src/events.rs`).
+
 ## Verification
 
 - `crates/nodus-ui/examples/effects.rs` (see `git show 85fc86a:migration/tracks/gpui-fork.md`): frosted panels at blur 30/saturate 1.8 and 20/1.6 over moving cards, a note rotated 3–7° with CoreText-rendered text, a 3° sticker, the pad's sheet turning about its top edge, `group_opacity` beside `.opacity`, hit testing through the rotation (synthetic mouse moves; the window never takes focus), and a capture written to PNG. `EFFECTS_STRICT=1` exits 1 if a check fails; CI runs it on macOS and Windows.
