@@ -306,42 +306,51 @@ fn take_snapshot(id: u64, window: &mut Window, cx: &mut App) {
     let rc2 = rc.clone();
     let async_cx = cx.to_async();
     fr.web.snapshot(move |image| {
-        // WebKit's completion runs from the run loop, outside GPUI: hop in.
-        async_cx.update(|cx| {
-            let (old, redraw) = {
-                let mut f = rc2.borrow_mut();
-                let Some(fr) = f.by_id_mut(id) else { return };
-                fr.pending = false;
-                let now = Instant::now();
-                fr.snapshot_at = Some(now);
-                let Some(image) = image else {
-                    if cfg!(target_os = "macos") {
-                        // Not drawn yet, or WebKit couldn't: try again shortly.
-                        fr.dirty = true;
-                        fr.retry_at = Some(now + RETRY * 2u32.pow(fr.failed.min(4)));
-                        fr.failed += 1;
-                    } else if fr.live && fr.want {
-                        // Where pages can't be pictured (WebView2 for now),
-                        // the page still steps aside so what covers it shows.
-                        go_snapshot(fr);
+        // WebKit's completion runs from the run loop, outside GPUI; on
+        // Windows `snapshot` answers at once, inside this frame, with the app
+        // borrowed, and updating it there panics ("RefCell already
+        // borrowed", async_context.rs:178). So the answer always lands from
+        // a task of its own.
+        let executor = async_cx.foreground_executor().clone();
+        executor
+            .spawn(async move {
+                async_cx.update(|cx| {
+                    let (old, redraw) = {
+                        let mut f = rc2.borrow_mut();
+                        let Some(fr) = f.by_id_mut(id) else { return };
+                        fr.pending = false;
+                        let now = Instant::now();
+                        fr.snapshot_at = Some(now);
+                        let Some(image) = image else {
+                            if cfg!(target_os = "macos") {
+                                // Not drawn yet, or WebKit couldn't: try again shortly.
+                                fr.dirty = true;
+                                fr.retry_at = Some(now + RETRY * 2u32.pow(fr.failed.min(4)));
+                                fr.failed += 1;
+                            } else if fr.live && fr.want {
+                                // Where pages can't be pictured (WebView2 for now),
+                                // the page still steps aside so what covers it shows.
+                                go_snapshot(fr);
+                            }
+                            drop(f);
+                            let _ = handle.update(cx, |_, window, _| window.refresh());
+                            return;
+                        };
+                        fr.retry_at = None;
+                        fr.failed = 0;
+                        let old = fr.snapshot.replace(image);
+                        (old, fr.want || !fr.live)
+                    };
+                    // The old picture's texture goes from the atlas.
+                    if let Some(old) = old {
+                        cx.drop_image(old, None);
                     }
-                    drop(f);
-                    let _ = handle.update(cx, |_, window, _| window.refresh());
-                    return;
-                };
-                fr.retry_at = None;
-                fr.failed = 0;
-                let old = fr.snapshot.replace(image);
-                (old, fr.want || !fr.live)
-            };
-            // The old picture's texture goes from the atlas.
-            if let Some(old) = old {
-                cx.drop_image(old, None);
-            }
-            if redraw {
-                let _ = handle.update(cx, |_, window, _| window.refresh());
-            }
-        });
+                    if redraw {
+                        let _ = handle.update(cx, |_, window, _| window.refresh());
+                    }
+                });
+            })
+            .detach();
     });
 }
 
